@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Capsule with cutout waveform bars -->
+    <path
+        android:fillColor="#000000"
+        android:fillType="evenOdd"
+        android:pathData="M45,40.5 A9,9 0 0,1 63,40.5 L63,49.5 A9,9 0 0,1 45,49.5 Z M49.5,42.5 A1.4,1.4 0 0,1 50.9,43.9 L50.9,46.1 A1.4,1.4 0 0,1 48.1,46.1 L48.1,43.9 A1.4,1.4 0 0,1 49.5,42.5 Z M54.0,40.0 A1.4,1.4 0 0,1 55.4,41.4 L55.4,48.6 A1.4,1.4 0 0,1 52.6,48.6 L52.6,41.4 A1.4,1.4 0 0,1 54.0,40.0 Z M58.5,42.0 A1.4,1.4 0 0,1 59.9,43.4 L59.9,46.6 A1.4,1.4 0 0,1 57.1,46.6 L57.1,43.4 A1.4,1.4 0 0,1 58.5,42.0 Z" />
+
+    <!-- Cradle, stem, base, and side arcs -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#000000"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M39,49.5 A15,15 0 0,0 69,49.5 M54,64.5 L54,74.5 M45.5,74.5 L62.5,74.5" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#000000"
+        android:strokeWidth="3.0"
+        android:strokeLineCap="round"
+        android:pathData="M34.5,39.0 A11,11 0 0,0 34.5,51.0 M73.5,39.0 A11,11 0 0,1 73.5,51.0" />
+</vector>

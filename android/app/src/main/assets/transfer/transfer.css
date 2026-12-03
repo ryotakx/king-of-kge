@@ -1,0 +1,59 @@
+/* Hallmark · shape: app screen · theme: existing warm neutral and forest palette · screen: upload queue · v2.0.0 */
+/* critique: the queue keeps song names, removal and upload state together. */
+:root { --paper:#faf9f5; --panel:#fffefb; --ink:#262c28; --muted:#667168; --accent:#2d674e; --accent-hover:#245640; --line:#dce3d8; --soft:#edf0e8; --disabled:#a6b5a8; --focus:#154c36; --error:#9b4439; --font:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+* { box-sizing:border-box; }
+html, body { margin:0; min-height:100%; overflow-x:clip; }
+body { background:var(--paper); color:var(--ink); font-family:var(--font); font-size:16px; line-height:1.6; }
+.shell { width:min(100% - 96px, 1000px); margin:0 auto; }
+.topbar { height:96px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--line); }
+.brand { display:inline-flex; align-items:center; gap:12px; color:var(--ink); text-decoration:none; font-size:20px; font-weight:700; }
+.brand-mark { display:grid; place-items:center; width:38px; height:38px; border-radius:50%; background:var(--accent); color:var(--panel); font-size:23px; font-weight:400; }
+.topbar-label { color:var(--muted); font-size:14px; }
+.workspace { padding:56px 0 72px; }
+.transfer { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:40px; }
+h1, h2, p { margin:0; }
+h1 { font-size:28px; line-height:1.3; text-wrap:balance; }
+h2 { font-size:18px; line-height:1.4; }
+.heading { display:flex; justify-content:space-between; align-items:center; gap:24px; }
+.heading p { margin-top:8px; color:var(--muted); font-size:15px; }
+.choose-actions { display:flex; gap:12px; flex-shrink:0; }
+.choose-actions input { position:absolute; width:1px; height:1px; opacity:0; }
+.choose-primary, .choose-secondary, .upload-button { display:inline-flex; align-items:center; justify-content:center; min-height:44px; border-radius:8px; padding:0 20px; font:inherit; font-size:15px; font-weight:600; cursor:pointer; }
+.choose-primary { background:var(--accent); color:var(--panel); }
+.choose-primary:hover { background:var(--accent-hover); }
+.choose-secondary { border:1px solid var(--line); color:var(--ink); background:var(--panel); }
+.choose-secondary:hover { background:var(--soft); }
+.choose-actions label:has(+ input:focus-visible), button:focus-visible, a:focus-visible { outline:3px solid var(--focus); outline-offset:3px; }
+.file-hint { margin-top:20px; color:var(--muted); font-size:14px; }
+.queue-heading { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-top:40px; }
+#song-count { color:var(--muted); font-size:14px; font-weight:400; }
+.upload-button { border:0; background:var(--accent); color:var(--panel); }
+.upload-button:hover:not(:disabled) { background:var(--accent-hover); }
+.upload-button:active:not(:disabled) { background:var(--focus); }
+.upload-button:disabled { background:var(--soft); color:var(--ink); cursor:not-allowed; }
+.message { color:var(--muted); font-size:14px; min-height:24px; margin-top:8px; }
+.list-header { display:grid; grid-template-columns:minmax(0, 1fr) 144px; gap:16px; color:var(--muted); font-size:13px; padding:12px 0; border-bottom:1px solid var(--line); }
+.song-list { list-style:none; padding:0; margin:0; }
+.song-row { display:grid; grid-template-columns:minmax(0, 1fr) 144px; gap:16px; align-items:center; min-height:76px; padding:16px 0; border-bottom:1px solid var(--line); }
+.song-title { font-weight:600; overflow-wrap:anywhere; }
+.song-meta { margin-top:4px; color:var(--muted); font-size:13px; overflow-wrap:anywhere; }
+.row-actions { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.row-state { color:var(--muted); font-size:14px; }
+.row-state[data-state="done"] { color:var(--accent); }
+.row-state[data-state="error"] { color:var(--error); }
+.remove { width:36px; height:36px; border:0; background:transparent; color:var(--muted); font:inherit; font-size:22px; cursor:pointer; border-radius:8px; }
+.remove:hover:not(:disabled) { background:var(--soft); color:var(--ink); }
+.remove:disabled { opacity:.4; cursor:not-allowed; }
+progress { display:block; width:100%; height:5px; margin-top:8px; accent-color:var(--accent); }
+progress[hidden] { display:none; }
+.empty { display:grid; justify-items:center; gap:4px; padding:64px 0 72px; color:var(--muted); font-size:14px; text-align:center; }
+.empty[hidden] { display:none; }
+.empty p { color:var(--ink); font-size:16px; font-weight:600; }
+.empty-icon { display:block; margin-bottom:12px; color:var(--accent); font-size:22px; }
+.notice { margin-top:20px; color:var(--ink); background:var(--soft); padding:12px; border-radius:8px; }
+footer { border-top:1px solid var(--line); display:flex; justify-content:space-between; gap:24px; padding:24px 0 32px; color:var(--muted); font-size:13px; }
+.result { width:min(100%,720px); margin:0 auto; padding:96px 0; }
+.result pre { margin:32px 0; padding:24px; border:1px solid var(--line); border-radius:12px; background:var(--panel); color:var(--ink); font:inherit; white-space:pre-wrap; overflow-wrap:anywhere; }
+.result-link { display:inline-flex; min-height:48px; align-items:center; padding:0 20px; border-radius:8px; background:var(--accent); color:var(--panel); text-decoration:none; font-weight:600; }
+@media (prefers-color-scheme: dark) { :root { --paper:#111513; --panel:#1b221e; --ink:#eaefea; --muted:#a4b0a7; --accent:#6ab592; --accent-hover:#7ec5a4; --line:#2c3630; --soft:#242d28; --disabled:#54625a; --focus:#8cd1b0; --error:#e27a72; } .choose-primary, .upload-button, .result-link { color:#0c2117; } }
+@media (max-width:700px) { .shell { width:min(100% - 32px,560px); } .topbar { height:72px; } .workspace { padding:28px 0 40px; } .transfer { padding:24px 20px; } .heading { align-items:flex-start; flex-direction:column; } .choose-actions { width:100%; } .choose-primary,.choose-secondary { flex:1; padding:0 12px; } .list-header,.song-row { grid-template-columns:minmax(0,1fr) 108px; gap:8px; } footer { flex-direction:column; gap:4px; } }

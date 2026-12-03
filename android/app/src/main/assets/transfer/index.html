@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="description" content="选择歌曲并导入 K歌之王曲库。">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>导入歌曲 · K歌之王</title>
+  <link rel="stylesheet" href="/transfer.css">
+  <script src="/transfer-filter.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar"><a class="brand" href="/" aria-label="K歌之王，返回导入首页"><span class="brand-mark" aria-hidden="true">♪</span><span>K歌之王</span></a><span class="topbar-label">电脑导入</span></header>
+    <main class="workspace">
+      <section class="transfer" aria-labelledby="transfer-title">
+        <div class="heading"><div><h1 id="transfer-title">导入歌曲</h1><p>选择文件夹或文件，确认后导入手机。</p></div><div class="choose-actions"><label class="choose-primary" for="folder">选择文件夹</label><input id="folder" type="file" name="files" webkitdirectory directory multiple accept=".ncm,.flac,.mp3,.m4a,.aac,.wav,.lrc"><label class="choose-secondary" for="files">选择文件</label><input id="files" type="file" name="files" multiple accept=".ncm,.flac,.mp3,.m4a,.aac,.wav,.lrc"></div></div>
+        <noscript><p class="notice">请在浏览器中启用 JavaScript 并刷新页面，才能选择和导入歌曲。</p></noscript>
+        <p class="file-hint">支持 NCM、FLAC、MP3、M4A、AAC、WAV 和 LRC。电脑生成的伴奏使用「歌曲名.instrumental.flac」，与原曲一起选择。</p>
+        <div class="queue-heading"><h2>歌曲列表 <span id="song-count"></span></h2><button class="upload-button" id="upload" type="button" disabled>一键上传</button></div>
+        <p class="message" id="message" role="status" aria-live="polite"></p>
+        <div class="list-header" aria-hidden="true"><span>歌曲</span><span>状态</span></div>
+        <ul class="song-list" id="song-list" aria-label="待导入歌曲"></ul>
+        <div class="empty" id="empty"><span class="empty-icon" aria-hidden="true">♫</span><p>还没有选择歌曲</p><span>选择文件夹或文件后，在这里确认。</span></div>
+      </section>
+    </main>
+    <footer><span>导入时请保持手机和电脑连接同一 Wi-Fi，并保持手机导入服务开启。</span><span>完成后可关闭导入服务。</span></footer>
+  </div>
+</body>
+</html>

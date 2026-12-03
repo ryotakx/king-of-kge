@@ -1,0 +1,39 @@
+# 系统与构建时自动下载的本地依赖/模型
+.DS_Store
+/.tools/
+/android/app/src/main/assets/models/htdemucs.onnx
+
+# Android 构建与本机配置
+/.idea/
+/android/.idea/
+/android/.gradle/
+/android/local.properties
+/android/app/build/
+/android/build/
+/android/.cxx/
+/android/app/.cxx/
+*.apk
+*.aab
+
+# macOS 构建与 Xcode 用户配置
+/macos/.build/
+/macos/DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcarchive/
+*.dmg
+
+# 本机环境、签名和运行产物
+__pycache__/
+.venv/
+*.pyc
+*.log
+.env
+.env.*
+!.env.example
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.mobileprovision

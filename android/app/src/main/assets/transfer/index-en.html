@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="description" content="Choose songs to import into King of Kge.">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Import songs · King of Kge</title>
+  <link rel="stylesheet" href="/transfer.css">
+  <script src="/transfer-filter.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar"><a class="brand" href="/" aria-label="King of Kge, back to import"><span class="brand-mark" aria-hidden="true">♪</span><span>King of Kge</span></a><span class="topbar-label">Import from computer</span></header>
+    <main class="workspace">
+      <section class="transfer" aria-labelledby="transfer-title">
+        <div class="heading"><div><h1 id="transfer-title">Import songs</h1><p>Choose folders or files, then import them to your phone.</p></div><div class="choose-actions"><label class="choose-primary" for="folder">Choose folder</label><input id="folder" type="file" name="files" webkitdirectory directory multiple accept=".ncm,.flac,.mp3,.m4a,.aac,.wav,.lrc"><label class="choose-secondary" for="files">Choose files</label><input id="files" type="file" name="files" multiple accept=".ncm,.flac,.mp3,.m4a,.aac,.wav,.lrc"></div></div>
+        <noscript><p class="notice">Enable JavaScript and refresh this page to import songs.</p></noscript>
+        <p class="file-hint">Supports NCM, FLAC, MP3, M4A, AAC, WAV and LRC. Select computer-generated song.instrumental.flac backing tracks with the original songs.</p>
+        <div class="queue-heading"><h2>Songs <span id="song-count"></span></h2><button class="upload-button" id="upload" type="button" disabled>Upload all</button></div>
+        <p class="message" id="message" role="status" aria-live="polite"></p>
+        <div class="list-header" aria-hidden="true"><span>Song</span><span>Status</span></div>
+        <ul class="song-list" id="song-list" aria-label="Songs to import"></ul>
+        <div class="empty" id="empty"><span class="empty-icon" aria-hidden="true">♫</span><p>No songs selected</p><span>Choose a folder or files to review them here.</span></div>
+      </section>
+    </main>
+    <footer><span>Keep your phone and computer on the same Wi-Fi and leave the import service open.</span><span>Close the import service when finished.</span></footer>
+  </div>
+</body>
+</html>

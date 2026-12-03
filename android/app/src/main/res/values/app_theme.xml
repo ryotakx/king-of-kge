@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="theme_forest">#286B50</color>
+    <color name="theme_ocean">#315F85</color>
+    <color name="theme_iris">#72538A</color>
+    <color name="theme_amber">#805A23</color>
+    <color name="theme_rose">#9B485E</color>
+    <color name="theme_slate">#52565D</color>
+    <color name="launcher_background">#E9C8C5</color>
+
+    <style name="Theme.Kareoke.V11" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="bottomSheetDialogTheme">@style/Theme.Kareoke.V11.BottomSheetDialog</item>
+    </style>
+
+    <style name="Theme.Kareoke.V11.BottomSheetDialog" parent="ThemeOverlay.Material3.DayNight.BottomSheetDialog">
+        <item name="bottomSheetStyle">@style/Widget.Kareoke.V11.BottomSheet</item>
+    </style>
+
+    <style name="Widget.Kareoke.V11.BottomSheet" parent="Widget.Material3.BottomSheet.Modal">
+        <item name="android:background">@android:color/transparent</item>
+        <item name="backgroundTint">@android:color/transparent</item>
+    </style>
+
+    <style name="ThemeOverlay.Kareoke.Forest" parent="">
+        <item name="android:colorAccent">@color/theme_forest</item>
+    </style>
+    <style name="ThemeOverlay.Kareoke.Ocean" parent="">
+        <item name="android:colorAccent">@color/theme_ocean</item>
+    </style>
+    <style name="ThemeOverlay.Kareoke.Iris" parent="">
+        <item name="android:colorAccent">@color/theme_iris</item>
+    </style>
+    <style name="ThemeOverlay.Kareoke.Amber" parent="">
+        <item name="android:colorAccent">@color/theme_amber</item>
+    </style>
+    <style name="ThemeOverlay.Kareoke.Rose" parent="">
+        <item name="android:colorAccent">@color/theme_rose</item>
+    </style>
+    <style name="ThemeOverlay.Kareoke.Slate" parent="">
+        <item name="android:colorAccent">@color/theme_slate</item>
+    </style>
+</resources>
