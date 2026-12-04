@@ -77,6 +77,15 @@
 "song.action.generate_accompaniment" = "Generate Backing Track";
 "song.action.retry_accompaniment" = "Retry Backing Generation";
 "song.action.remove" = "Remove Local Copy";
+"song.action.fetch_lyrics" = "Fetch Online Lyrics";
+"song.action.fetch_romaji" = "Fetch Japanese Romaji";
+"lyrics.fetch.loading" = "Fetching…";
+"lyrics.fetch.found" = "Lyrics matched";
+"lyrics.fetch.found_both" = "Lyrics and Japanese romaji matched";
+"lyrics.fetch.romaji_found" = "Japanese romaji fetched";
+"lyrics.fetch.not_found" = "No matching lyrics found";
+"lyrics.fetch.romaji_not_found" = "No romaji available";
+"lyrics.fetch.network_error" = "Network error, please try again";
 
 "delete.title" = "Remove Local Copy?";
 "delete.message" = "Removes the in-app audio copy, lyrics, backing track, and practice state for \"%@\". Source files are untouched.";
@@ -289,6 +298,7 @@
 "peersync.kind.audio" = "Track";
 "peersync.kind.lyrics" = "Lyrics";
 "peersync.kind.accompaniment" = "Accompaniment";
+"peersync.kind.romaji" = "Romaji";
 "peersync.err.invalid_status" = "Phone returned an invalid transfer status.";
 "peersync.err.disconnect_unconfirmed" = "Phone did not confirm disconnect.";
 "peersync.err.cannot_begin_send" = "Phone cannot start receiving the library.";

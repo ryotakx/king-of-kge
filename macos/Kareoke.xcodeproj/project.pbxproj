@@ -33,6 +33,8 @@
 		0D6F79F7A60D9E5D8E042502 /* KareokeApp.swift */ = { isa = PBXBuildFile; fileRef = C00C986C9C9285685AADE48F /* KareokeApp.swift */; };
 		C231203072D52344C3698811 /* Lyrics.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Lyrics.swift"; sourceTree = SOURCE_ROOT; };
 		ACA36A2BCD7BDB63E7514ECA /* Lyrics.swift */ = { isa = PBXBuildFile; fileRef = C231203072D52344C3698811 /* Lyrics.swift */; };
+		A10100010000000000000009 /* AutoLyricsService.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/AutoLyricsService.swift"; sourceTree = SOURCE_ROOT; };
+		A1010001000000000000000A /* AutoLyricsService.swift */ = { isa = PBXBuildFile; fileRef = A10100010000000000000009 /* AutoLyricsService.swift */; };
 		1BBA65B31C9580188D98A478 /* Playback.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Playback.swift"; sourceTree = SOURCE_ROOT; };
 		86A90A4D63DCCFE8CD06F79B /* Playback.swift */ = { isa = PBXBuildFile; fileRef = 1BBA65B31C9580188D98A478 /* Playback.swift */; };
 		E62A552FA83921E0B566FE9C /* PracticeView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/PracticeView.swift"; sourceTree = SOURCE_ROOT; };
@@ -59,6 +61,7 @@
 				8B095A74E459A47F95446B78 /* ImportFiles.swift */,
 				C00C986C9C9285685AADE48F /* KareokeApp.swift */,
 				C231203072D52344C3698811 /* Lyrics.swift */,
+				A10100010000000000000009 /* AutoLyricsService.swift */,
 				1BBA65B31C9580188D98A478 /* Playback.swift */,
 				E62A552FA83921E0B566FE9C /* PracticeView.swift */,
 				00B96C649F7ECD0759FA07BE /* TrackLibrary.swift */,
@@ -138,6 +141,7 @@
 				6A66B0B50BD3D5DEC055EA80 /* ImportFiles.swift */,
 				0D6F79F7A60D9E5D8E042502 /* KareokeApp.swift */,
 				ACA36A2BCD7BDB63E7514ECA /* Lyrics.swift */,
+				A1010001000000000000000A /* AutoLyricsService.swift */,
 				86A90A4D63DCCFE8CD06F79B /* Playback.swift */,
 				3FF99A53D4ABC68FD0A37954 /* PracticeView.swift */,
 				BFBB17DCD2343E47592583F3 /* TrackLibrary.swift */,

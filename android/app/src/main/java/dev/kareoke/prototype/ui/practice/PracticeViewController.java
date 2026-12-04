@@ -758,8 +758,10 @@ public final class PracticeViewController {
                 String value = raw.trim();
                 if (!value.isEmpty() && !value.startsWith("{")) plain.add(value);
             }
-            lyricsAdapter.setData(null, plain, null, false);
-            romajiBtn.setVisibility(View.GONE);
+            RomajiTextHelper.Assets assets = RomajiTextHelper.loadForPlain(context, currentTrack, plain);
+            lyricsAdapter.setData(null, plain, assets, showRomaji);
+            romajiBtn.setVisibility(assets.available ? View.VISIBLE : View.GONE);
+            styleRomajiButton(showRomaji);
         } else {
             RomajiTextHelper.Assets assets = RomajiTextHelper.load(context, currentTrack, lyricLines);
             lyricsAdapter.setData(lyricLines, null, assets, showRomaji);

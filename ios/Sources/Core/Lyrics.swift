@@ -50,7 +50,10 @@ struct Lyrics: Codable, Equatable, Sendable {
         return lyrics
     }
 
-    static func romajiAssets(for song: String) -> RomajiAssets {
+    static func romajiAssets(for song: String, localDirectory: URL? = nil) -> RomajiAssets {
+        if let localDirectory, let local = RomajiStore.loadAssets(for: song, in: localDirectory) {
+            return local
+        }
         let lines = romaji(for: song)
         let aligned: [String: [[String]]]
         if let file = Bundle.main.url(forResource: "\(song).aligned", withExtension: "json", subdirectory: "romaji"),

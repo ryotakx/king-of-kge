@@ -50,7 +50,10 @@ struct Lyrics: Codable, Equatable, Sendable {
         return lyrics
     }
 
-    static func romajiAssets(for song: String) -> RomajiAssets {
+    static func romajiAssets(for song: String, localDirectory: URL? = nil) -> RomajiAssets {
+        if let localDirectory, let local = RomajiStore.loadAssets(for: song, in: localDirectory) {
+            return local
+        }
         let lines = romaji(for: song)
         let aligned: [String: [[String]]]
         if let file = Bundle.main.url(forResource: "\(song).aligned", withExtension: "json", subdirectory: "romaji"),
@@ -61,6 +64,19 @@ struct Lyrics: Codable, Equatable, Sendable {
             aligned = [:]
         }
         return RomajiAssets(lines: lines, aligned: aligned)
+    }
+
+    static func parseText(_ state: String, offset: Int64 = 0) -> Lyrics {
+        let text = state.replacingOccurrences(of: "\u{feff}", with: "").replacingOccurrences(of: "\r\n", with: "\n")
+        let normalized = text.split(separator: "\n", omittingEmptySubsequences: false).map { line in
+            guard line.trimmingCharacters(in: .whitespaces).hasPrefix("{"),
+                  let json = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let time = (json["t"] as? NSNumber)?.int64Value, (0...59_999_999).contains(time),
+                  let words = json["c"] as? [[String: Any]] else { return String(line) }
+            let content = words.compactMap { $0["tx"] as? String }.joined()
+            return String(format: "[%02lld:%02lld.%03lld]", time / 60_000, time / 1000 % 60, time % 1000) + content
+        }.joined(separator: "\n")
+        return Lyrics(raw: state, normalized: normalized, offset: min(30_000, max(-30_000, offset)))
     }
 
     static func read(_ url: URL) throws -> Lyrics {
@@ -74,16 +90,7 @@ struct Lyrics: Codable, Equatable, Sendable {
               !state.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw LibraryError("歌词为空或编码无法识别。")
         }
-        let text = state.replacingOccurrences(of: "\u{feff}", with: "").replacingOccurrences(of: "\r\n", with: "\n")
-        let normalized = text.split(separator: "\n", omittingEmptySubsequences: false).map { line in
-            guard line.trimmingCharacters(in: .whitespaces).hasPrefix("{"),
-                  let json = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-                  let time = (json["t"] as? NSNumber)?.int64Value, (0...59_999_999).contains(time),
-                  let words = json["c"] as? [[String: Any]] else { return String(line) }
-            let content = words.compactMap { $0["tx"] as? String }.joined()
-            return String(format: "[%02lld:%02lld.%03lld]", time / 60_000, time / 1000 % 60, time % 1000) + content
-        }.joined(separator: "\n")
-        return Lyrics(raw: state, normalized: normalized)
+        return parseText(state)
     }
 
     func lines() -> [Line] {

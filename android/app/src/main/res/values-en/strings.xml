@@ -365,4 +365,14 @@
     <string name="update_err_http">GitHub request failed (HTTP %1$d)</string>
     <string name="update_err_network">Could not reach GitHub. Check your connection and try again.</string>
     <string name="update_err_checksum">Package SHA-256 verification failed. The downloaded file was removed.</string>
+
+    <string name="track_menu_fetch_lyrics">Fetch online lyrics</string>
+    <string name="track_menu_fetch_romaji">Fetch Japanese romaji</string>
+    <string name="msg_auto_fetching">Fetching…</string>
+    <string name="msg_auto_lyrics_found">Lyrics matched</string>
+    <string name="msg_auto_lyrics_and_romaji_found">Lyrics and Japanese romaji matched</string>
+    <string name="msg_auto_romaji_found">Japanese romaji fetched</string>
+    <string name="msg_auto_lyrics_not_found">No matching lyrics found</string>
+    <string name="msg_auto_romaji_not_found">No romaji available</string>
+    <string name="msg_auto_fetch_network_error">Network error, please try again</string>
 </resources>

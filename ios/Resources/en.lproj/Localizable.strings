@@ -50,6 +50,8 @@
 "import.browser.desc" = "Fallback: upload a folder via computer browser";
 
 "song.action.import_lyrics" = "Import or replace lyrics";
+"song.action.fetch_lyrics" = "Fetch online lyrics";
+"song.action.fetch_romaji" = "Fetch Japanese romaji";
 "song.action.lyrics_offset" = "Lyrics offset";
 "song.action.import_accompaniment" = "Import or replace backing";
 "song.action.generate_accompaniment" = "Generate backing";
@@ -286,3 +288,10 @@
 "update.err.http" = "GitHub request failed (HTTP %d)";
 "update.err.invalid_response" = "Could not parse release metadata.";
 "playback.route_disconnected" = "Audio output disconnected. Playback paused.";
+"lyrics.fetch.loading" = "Fetching…";
+"lyrics.fetch.found" = "Lyrics matched";
+"lyrics.fetch.found_both" = "Lyrics and Japanese romaji matched";
+"lyrics.fetch.romaji_found" = "Japanese romaji fetched";
+"lyrics.fetch.not_found" = "No matching lyrics found";
+"lyrics.fetch.romaji_not_found" = "No romaji available";
+"lyrics.fetch.network_error" = "Network error, please try again";

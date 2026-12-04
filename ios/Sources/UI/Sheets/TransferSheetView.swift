@@ -16,6 +16,7 @@ struct TransferSheetView: View {
     @State private var progressText = ""
     @State private var logHistory = ""
     @State private var libraryChanged = false
+    @State private var importedSongIDs: [String] = []
     @State private var pathMonitor: NWPathMonitor?
 
     var body: some View {
@@ -112,8 +113,10 @@ struct TransferSheetView: View {
             server?.stop()
             server = nil
             if libraryChanged {
+                let ids = importedSongIDs
                 libraryChanged = false
-                Task { await app.refreshAfterBrowserImport() }
+                importedSongIDs = []
+                Task { await app.refreshAfterBrowserImport(importedSongIDs: ids) }
             }
         }
     }
@@ -172,6 +175,7 @@ struct TransferSheetView: View {
                 Task { @MainActor in
                     if event.finished {
                         libraryChanged = true
+                        importedSongIDs.append(contentsOf: event.importedSongIDs)
                         if !logHistory.isEmpty { logHistory += "\n" }
                         logHistory += event.message.trimmingCharacters(in: .whitespacesAndNewlines)
                         progressText = L("transfer.processed_next")

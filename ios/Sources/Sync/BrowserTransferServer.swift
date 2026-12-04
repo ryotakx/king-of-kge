@@ -11,6 +11,13 @@ final class BrowserTransferServer: @unchecked Sendable {
     struct Event: Sendable {
         let message: String
         let finished: Bool
+        let importedSongIDs: [String]
+
+        init(message: String, finished: Bool, importedSongIDs: [String] = []) {
+            self.message = message
+            self.finished = finished
+            self.importedSongIDs = importedSongIDs
+        }
     }
 
     let urlString: String?
@@ -181,7 +188,8 @@ final class BrowserTransferServer: @unchecked Sendable {
             let logText = summary.detail.trimmingCharacters(in: .whitespacesAndNewlines)
             onEvent(Event(
                 message: logText.isEmpty ? (english ? "No songs to import" : "没有可导入的歌曲") : logText,
-                finished: true
+                finished: true,
+                importedSongIDs: summary.importedSongIDs
             ))
         } catch {
             try? await stream.sendResponse(status: 400, contentType: "text/plain; charset=utf-8", body: Data(error.localizedDescription.utf8))

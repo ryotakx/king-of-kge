@@ -78,8 +78,8 @@ struct PracticeScreenView: View {
             lines = updated?.lines() ?? []
             exitSelectionMode()
         }
-        .task(id: song.id) {
-            romajiAssets = Lyrics.romajiAssets(for: song.id)
+        .task(id: "\(song.id)-\(app.romajiRevision)") {
+            romajiAssets = app.romajiAssets(for: song)
         }
         .onDisappear {
             manualScrollResumeTask?.cancel()

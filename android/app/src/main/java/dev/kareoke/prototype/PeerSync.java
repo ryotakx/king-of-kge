@@ -49,12 +49,13 @@ final class PeerSync {
         }
     }
 
-    private record Entry(JSONObject track, Asset audio, Asset lyrics, Asset accompaniment) {
+    private record Entry(JSONObject track, Asset audio, Asset lyrics, Asset accompaniment, Asset romaji) {
         Asset asset(String kind) {
             return switch (kind) {
                 case "audio" -> audio;
                 case "lyrics" -> lyrics;
                 case "accompaniment" -> accompaniment;
+                case "romaji" -> romaji;
                 default -> null;
             };
         }
@@ -167,7 +168,7 @@ final class PeerSync {
             if (index < exclusions.size()) removed.put(exclusions.get(index));
         }
         JSONObject response = status("ok").put("items", items).put("excluded", removed)
-                .put("pushProtocol", 1);
+                .put("pushProtocol", 1).put("romajiSync", true);
         if (end < limit) response.put("next", end);
         writeControl(output, response);
     }
@@ -217,7 +218,13 @@ final class PeerSync {
                 description.put("accompaniment", accompaniment.descriptor()
                         .put("source", library.accompanimentModel(track)));
             }
-            result.add(new Entry(description, audio, lyrics, accompaniment));
+            Asset romaji = null;
+            File romajiFile = RomajiStore.fileFor(context, track.id);
+            if (romajiFile.isFile() && romajiFile.length() > 0 && romajiFile.length() <= RomajiStore.MAX_BYTES) {
+                romaji = new Asset(LibraryRepository.sha256(romajiFile), romajiFile.length(), romajiFile, null, 0);
+                description.put("romaji", romaji.descriptor());
+            }
+            result.add(new Entry(description, audio, lyrics, accompaniment, romaji));
         }
         return result;
     }
@@ -275,6 +282,7 @@ final class PeerSync {
                 case "audio" -> 100 * MIB;
                 case "lyrics" -> 2 * MIB;
                 case "accompaniment" -> 300 * MIB;
+                case "romaji" -> RomajiStore.MAX_BYTES;
                 default -> 0;
             };
             if (max == 0) throw new JSONException("Unsupported upload kind");
@@ -323,6 +331,7 @@ final class PeerSync {
                 case "audio" -> true;
                 case "lyrics" -> library.getLyricsBlocking(track.id) != null;
                 case "accompaniment" -> LibraryRepository.accompanimentFile(context, track.id).isFile();
+                case "romaji" -> RomajiStore.exists(context, track.id);
                 default -> false;
             };
             if (present) { writeControl(output, status("exists")); return; }
@@ -363,6 +372,7 @@ final class PeerSync {
                     library.importPeerLyricsBlocking(track, text, item.offsetMs());
                 }
                 case "accompaniment" -> library.importPeerAccompanimentBlocking(track, partial);
+                case "romaji" -> library.importPeerRomajiBlocking(track, partial);
                 default -> throw new IllegalStateException("Unknown asset");
             }
             listener.libraryChanged();

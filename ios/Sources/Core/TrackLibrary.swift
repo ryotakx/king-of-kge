@@ -52,6 +52,7 @@ struct ImportResult: Sendable {
     var added = 0
     var reused = 0
     var details: [String] = []
+    var importedSongIDs: [String] = []
 }
 
 struct LibraryStorage: Sendable {
@@ -73,6 +74,7 @@ struct BrowserImportSummary: Sendable {
     var failed = 0
     var conflicts = 0
     var detail = ""
+    var importedSongIDs: [String] = []
 
     var jsonData: Data {
         let obj: [String: Any] = [
@@ -182,6 +184,7 @@ actor TrackLibrary {
     private let assets: URL
     private let staging: URL
     private let cache: URL
+    private let romajiDir: URL
     private var songs: [String: Song]
     private var cachedHashes: [URL: (FileStamp, String)] = [:]
     private let manager = FileManager.default
@@ -196,6 +199,7 @@ actor TrackLibrary {
         ).appendingPathComponent("Kareoke", isDirectory: true)
         assets = support.appendingPathComponent("Audio", isDirectory: true)
         staging = support.appendingPathComponent("Staging", isDirectory: true)
+        romajiDir = support.appendingPathComponent("Romaji", isDirectory: true)
         cache = if let root {
             root.appendingPathComponent("Cache", isDirectory: true)
         } else {
@@ -206,11 +210,41 @@ actor TrackLibrary {
                 create: true
             ).appendingPathComponent("Kareoke", isDirectory: true)
         }
-        for directory in [assets, staging, cache] {
+        for directory in [assets, staging, cache, romajiDir] {
             try manager.createDirectory(at: directory, withIntermediateDirectories: true)
         }
         database = try SongDatabase(support.appendingPathComponent("Library.sqlite3"))
         songs = Dictionary(uniqueKeysWithValues: try database.read().map { ($0.id, $0) })
+    }
+
+    nonisolated var romajiDirectory: URL { romajiDir }
+
+    func song(_ id: String) -> Song? {
+        songs[id]
+    }
+
+    func hasAnyRomaji(for song: Song) -> Bool {
+        if RomajiStore.exists(for: song.id, in: romajiDir) { return true }
+        guard let lyrics = song.lyrics else { return false }
+        let bundled = Lyrics.romajiAssets(for: song.id)
+        guard !bundled.isEmpty else { return false }
+        let lines = RomajiAligner.extractLyricLines(lyrics)
+        return lines.contains { bundled.tokens(for: $0.text) != nil || bundled.lineReading(for: $0.text) != nil }
+    }
+
+    func storeAutoLyrics(_ text: String, for id: String) throws -> Bool {
+        guard var song = songs[id], song.lyrics == nil else { return false }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        song.lyrics = Lyrics.parseText(trimmed)
+        try persist(song)
+        return true
+    }
+
+    func saveAutoRomaji(_ lines: [String: String], source: String, for id: String) throws -> Bool {
+        guard songs[id] != nil, !RomajiStore.exists(for: id, in: romajiDir) else { return false }
+        try RomajiStore.save(lines: lines, source: source, for: id, in: romajiDir)
+        return true
     }
 
     func list() -> [Song] {
@@ -271,10 +305,15 @@ actor TrackLibrary {
                 let existing = try importOriginal(candidate.audio)
                 if existing.reused { result.reused += 1 } else { result.added += 1 }
                 let song = existing.song
+                var touched = !existing.reused || song.lyrics == nil
                 if let url = candidate.lyrics {
-                    do { try importLyrics(url, song: song.id, replace: false) }
+                    do {
+                        try importLyrics(url, song: song.id, replace: false)
+                        touched = true
+                    }
                     catch { result.details.append("\(url.lastPathComponent) — \(error.localizedDescription)") }
                 }
+                if touched { result.importedSongIDs.append(song.id) }
                 if let url = candidate.accompaniment, song.accompaniment == nil {
                     do { try importAccompaniment(url, song: song.id) }
                     catch { result.details.append("\(url.lastPathComponent) — \(error.localizedDescription)") }
@@ -351,6 +390,7 @@ actor TrackLibrary {
                     detailLines.append(english ? "Imported: \(part.filename)" : "已导入：\(part.filename)")
                 }
 
+                var shouldFetch = !existed || song.lyrics == nil
                 if let matches = lyricsByKey[key] {
                     if matches.count != 1 || audioCountByKey[key, default: 0] != 1 {
                         summary.conflicts += 1
@@ -360,6 +400,7 @@ actor TrackLibrary {
                     } else {
                         do {
                             try importLyrics(matches[0].fileURL, song: song.id, replace: false)
+                            shouldFetch = true
                         } catch let err as LibraryError where err.message.contains("已有歌词") {
                             summary.conflicts += 1
                             detailLines.append(english
@@ -372,6 +413,9 @@ actor TrackLibrary {
                                 : "音频已导入，歌词失败：\(part.filename)")
                         }
                     }
+                }
+                if shouldFetch {
+                    summary.importedSongIDs.append(song.id)
                 }
             } catch {
                 summary.failed += 1
@@ -419,6 +463,7 @@ actor TrackLibrary {
         if let accompaniment = song.accompaniment {
             try? manager.removeItem(at: assets.appendingPathComponent(accompaniment))
         }
+        RomajiStore.delete(for: id, in: romajiDir)
     }
 
     func importLyrics(_ source: URL, song id: String, replace: Bool) throws {
@@ -432,6 +477,9 @@ actor TrackLibrary {
         }
         song.lyrics = incoming
         try persist(song)
+        if replace {
+            RomajiStore.delete(for: id, in: romajiDir)
+        }
     }
 
     func changeLyricsOffset(_ id: String, by offset: Int64) throws {
@@ -510,6 +558,17 @@ actor TrackLibrary {
                     }
                 }
             }
+            var romajiAsset: PeerAsset?
+            var romajiURL: URL?
+            if RomajiStore.exists(for: song.id, in: romajiDir),
+               let rURL = try? RomajiStore.fileURL(for: song.id, in: romajiDir),
+               let rStamp = try? fileStamp(rURL), let digest = try? peerHash(rURL) {
+                let descriptor = PeerAsset(sha: digest, bytes: UInt64(rStamp.size))
+                if descriptor.validate(.romaji) {
+                    romajiAsset = descriptor
+                    romajiURL = rURL
+                }
+            }
             let track = PeerTrack(
                 key: song.sourceKey,
                 title: String(song.title.unicodeScalars.prefix(256)),
@@ -521,7 +580,8 @@ actor TrackLibrary {
                 frames: song.frames,
                 audio: audioAsset,
                 lyrics: lyricsAsset,
-                accompaniment: backingAsset
+                accompaniment: backingAsset,
+                romaji: romajiAsset
             )
             guard track.valid else { continue }
             entries.append(PeerSyncEntry(
@@ -529,7 +589,8 @@ actor TrackLibrary {
                 audioFile: original,
                 lyricsSongID: lyricsAsset == nil ? nil : song.id,
                 lyricsOffset: song.lyrics?.offset ?? 0,
-                accompanimentFile: backingURL
+                accompanimentFile: backingURL,
+                romajiFile: romajiURL
             ))
         }
         return entries
@@ -550,6 +611,7 @@ actor TrackLibrary {
         case .audio: return (true, true)
         case .lyrics: return (true, existing.lyrics != nil)
         case .accompaniment: return (true, existing.accompaniment != nil)
+        case .romaji: return (true, RomajiStore.exists(for: existing.id, in: romajiDir))
         }
     }
 
@@ -612,6 +674,10 @@ actor TrackLibrary {
                 throw LibraryError("commit-rejected")
             }
             try importAccompaniment(file, song: song.id, sourceLabel: asset.source)
+        case .romaji:
+            if RomajiStore.exists(for: song.id, in: romajiDir) { return }
+            let data = try Data(contentsOf: file)
+            try RomajiStore.saveValidatedPeerData(data, for: song.id, in: romajiDir)
         }
     }
 

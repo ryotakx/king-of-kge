@@ -1,13 +1,14 @@
 import Foundation
 
 enum PeerAssetKind: String, CaseIterable, Sendable {
-    case audio, lyrics, accompaniment
+    case audio, lyrics, accompaniment, romaji
 
     var limit: UInt64 {
         switch self {
         case .audio: 100 * 1024 * 1024
         case .lyrics: 2 * 1024 * 1024
         case .accompaniment: 300 * 1024 * 1024
+        case .romaji: UInt64(RomajiStore.maxBytes)
         }
     }
 }
@@ -41,6 +42,24 @@ struct PeerTrack: Codable, Equatable, Sendable {
     let audio: PeerAsset
     let lyrics: PeerAsset?
     let accompaniment: PeerAsset?
+    let romaji: PeerAsset?
+
+    init(key: String, title: String, artist: String, format: String, frameHash: String?,
+         rate: UInt32, channels: UInt32, frames: UInt64,
+         audio: PeerAsset, lyrics: PeerAsset?, accompaniment: PeerAsset?, romaji: PeerAsset? = nil) {
+        self.key = key
+        self.title = title
+        self.artist = artist
+        self.format = format
+        self.frameHash = frameHash
+        self.rate = rate
+        self.channels = channels
+        self.frames = frames
+        self.audio = audio
+        self.lyrics = lyrics
+        self.accompaniment = accompaniment
+        self.romaji = romaji
+    }
 
     var valid: Bool {
         let validKey = if let frameHash {
@@ -52,7 +71,8 @@ struct PeerTrack: Codable, Equatable, Sendable {
             title.utf8.count <= 1024 && artist.utf8.count <= 1024 &&
             rate > 0 && channels > 0 && frames > 0 &&
             audio.validate(.audio) && lyrics?.validate(.lyrics) != false &&
-            accompaniment?.validate(.accompaniment) != false
+            accompaniment?.validate(.accompaniment) != false &&
+            romaji?.validate(.romaji) != false
     }
 
     func asset(_ kind: PeerAssetKind) -> PeerAsset? {
@@ -60,6 +80,7 @@ struct PeerTrack: Codable, Equatable, Sendable {
         case .audio: audio
         case .lyrics: lyrics
         case .accompaniment: accompaniment
+        case .romaji: romaji
         }
     }
 }
@@ -70,6 +91,7 @@ struct PeerSyncEntry: Sendable {
     let lyricsSongID: String?
     let lyricsOffset: Int64
     let accompanimentFile: URL?
+    let romajiFile: URL?
 
     func asset(_ kind: PeerAssetKind) -> PeerAsset? {
         track.asset(kind)

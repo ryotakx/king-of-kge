@@ -11,6 +11,13 @@ struct TrackActionSheetView: View {
         app.songs.first { $0.id == song.id } ?? song
     }
 
+    private var sheetHeight: CGFloat {
+        let extraCards = (currentSong.lyrics != nil ? 1 : 0)
+            + (currentSong.accompaniment == nil ? 1 : 0)
+            + (app.manualFetchKind(for: currentSong) != .none ? 1 : 0)
+        return CGFloat(360 + extraCards * 62)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
@@ -33,6 +40,18 @@ struct TrackActionSheetView: View {
                 palette: palette
             ) {
                 app.dismissSheetThen { app.filePicker = .songLyrics(currentSong) }
+            }
+
+            let fetchKind = app.manualFetchKind(for: currentSong)
+            if fetchKind != .none {
+                MorandiOptionCard(
+                    icon: "magnifyingglass",
+                    title: L(fetchKind == .lyrics ? "song.action.fetch_lyrics" : "song.action.fetch_romaji"),
+                    palette: palette
+                ) {
+                    app.manualFetchLyricsOrRomaji(currentSong)
+                    dismiss()
+                }
             }
 
             if currentSong.lyrics != nil {
@@ -90,7 +109,7 @@ struct TrackActionSheetView: View {
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(palette.bg)
-        .presentationDetents([.height(currentSong.lyrics != nil && currentSong.accompaniment == nil ? 480 : 420)])
+        .presentationDetents([.height(sheetHeight)])
         .presentationDragIndicator(.visible)
         .presentationBackground(palette.bg)
         .presentationCornerRadius(28)

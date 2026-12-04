@@ -126,6 +126,14 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         loadLyricsForTrack();
     };
 
+    private final AutoLyricsCoordinator.Listener autoLyricsListener = (trackId, lyricsAdded, romajiAdded) -> {
+        if (isDestroyed()) return;
+        refreshLibrary();
+        if (currentTrackEntity != null && trackId.equals(currentTrackEntity.id)) {
+            loadLyricsForTrack();
+        }
+    };
+
     private final Runnable peerLibraryChanged = () -> {
         main.removeCallbacks(refreshAfterSync);
         main.postDelayed(refreshAfterSync, 200);
@@ -199,6 +207,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
         library = new LibraryRepository(this);
         DevicePairing.observeLibrary(peerLibraryChanged);
+        AutoLyricsCoordinator.get(this).addListener(autoLyricsListener);
         if (currentTab == 1) refreshStorageSummary();
         loadLibrary();
         AccompanimentJobs.request(this);
@@ -264,14 +273,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             }
 
             @Override public void onTrackMore(TrackEntity target) {
-                boolean isCurrent = currentTrackEntity != null && target.id.equals(currentTrackEntity.id);
-                ActionSheetHelper.showTrackMenu(MainActivity.this, palette, target, isCurrent && currentLyrics != null,
-                        new ActionSheetHelper.TrackActionListener() {
-                            @Override public void onImportLyrics(TrackEntity t) { chooseLyrics(t); }
-                            @Override public void onAdjustLyricsOffset(TrackEntity t) { showOffsetSheet(); }
-                            @Override public void onRenameTrack(TrackEntity t) { showRenameDialog(t); }
-                            @Override public void onDeleteTrack(TrackEntity t) { confirmDeleteTrack(t); }
-                        });
+                openTrackMenu(target);
             }
 
             @Override public void onImportRequested() { showImportMenu(); }
@@ -653,13 +655,55 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             showError(getString(R.string.err_select_track_first));
             return;
         }
-        ActionSheetHelper.showTrackMenu(this, palette, currentTrackEntity, currentLyrics != null,
-                new ActionSheetHelper.TrackActionListener() {
-                    @Override public void onImportLyrics(TrackEntity track) { chooseLyrics(track); }
-                    @Override public void onAdjustLyricsOffset(TrackEntity track) { showOffsetSheet(); }
-                    @Override public void onRenameTrack(TrackEntity track) { showRenameDialog(track); }
-                    @Override public void onDeleteTrack(TrackEntity track) { confirmDeleteTrack(track); }
-                });
+        openTrackMenu(currentTrackEntity);
+    }
+
+    private void openTrackMenu(TrackEntity target) {
+        if (target == null || library == null) return;
+        boolean isCurrent = currentTrackEntity != null && target.id.equals(currentTrackEntity.id);
+        library.resolveTrackMenuState(target.id, new LibraryRepository.Callback<>() {
+            @Override public void onResult(LibraryRepository.TrackMenuState menuState) {
+                if (isDestroyed()) return;
+                boolean showOffset = isCurrent && (currentLyrics != null || menuState.hasLyrics);
+                ActionSheetHelper.showTrackMenu(MainActivity.this, palette, target, showOffset,
+                        menuState.fetchMode, new ActionSheetHelper.TrackActionListener() {
+                            @Override public void onImportLyrics(TrackEntity t) { chooseLyrics(t); }
+                            @Override public void onManualFetch(TrackEntity t) { triggerManualFetch(t); }
+                            @Override public void onAdjustLyricsOffset(TrackEntity t) { showOffsetSheet(); }
+                            @Override public void onRenameTrack(TrackEntity t) { showRenameDialog(t); }
+                            @Override public void onDeleteTrack(TrackEntity t) { confirmDeleteTrack(t); }
+                        });
+            }
+
+            @Override public void onError(String message) {
+                if (isDestroyed()) return;
+                ActionSheetHelper.showTrackMenu(MainActivity.this, palette, target,
+                        isCurrent && currentLyrics != null,
+                        new ActionSheetHelper.TrackActionListener() {
+                            @Override public void onImportLyrics(TrackEntity t) { chooseLyrics(t); }
+                            @Override public void onAdjustLyricsOffset(TrackEntity t) { showOffsetSheet(); }
+                            @Override public void onRenameTrack(TrackEntity t) { showRenameDialog(t); }
+                            @Override public void onDeleteTrack(TrackEntity t) { confirmDeleteTrack(t); }
+                        });
+            }
+        });
+    }
+
+    private void triggerManualFetch(TrackEntity target) {
+        if (target == null) return;
+        showStatus(getString(R.string.msg_auto_fetching));
+        AutoLyricsCoordinator.get(this).fetchManual(target.id, outcome -> {
+            if (isDestroyed()) return;
+            switch (outcome) {
+                case LYRICS_AND_ROMAJI_ADDED -> showStatus(getString(R.string.msg_auto_lyrics_and_romaji_found));
+                case LYRICS_ADDED -> showStatus(getString(R.string.msg_auto_lyrics_found));
+                case ROMAJI_ADDED -> showStatus(getString(R.string.msg_auto_romaji_found));
+                case NOT_FOUND_LYRICS -> showStatus(getString(R.string.msg_auto_lyrics_not_found));
+                case NOT_FOUND_ROMAJI -> showStatus(getString(R.string.msg_auto_romaji_not_found));
+                case NETWORK_ERROR -> showStatus(getString(R.string.msg_auto_fetch_network_error));
+                case ALREADY_COMPLETE -> {}
+            }
+        });
     }
 
     private void showRenameDialog(TrackEntity target) {
@@ -982,6 +1026,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 loadCurrentInController(current, true);
                 openPractice();
                 showStatus(getString(R.string.msg_added_library, current.track.title));
+                AutoLyricsCoordinator.get(MainActivity.this)
+                        .enqueueAuto(java.util.Collections.singletonList(current.track.id));
                 Log.i("KareokeImport", "import success track=" + current.track.id
                         + " format=" + current.track.format + " title=" + current.track.title);
             }
@@ -1004,6 +1050,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                         }
                         loadCurrentInController(imported.get(imported.size() - 1), false);
                         refreshLibrary();
+                        java.util.List<String> ids = new java.util.ArrayList<>(imported.size());
+                        for (LibraryRepository.CurrentTrack item : imported) ids.add(item.track.id);
+                        AutoLyricsCoordinator.get(MainActivity.this).enqueueAuto(ids);
                         showStatus(getString(R.string.msg_batch_imported_count, imported.size()));
                     }
 
@@ -1119,6 +1168,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 }
                 refreshLibrary();
                 showStatus(getString(R.string.msg_lyrics_imported));
+                AutoLyricsCoordinator.get(MainActivity.this)
+                        .enqueueAuto(java.util.Collections.singletonList(target.id));
             }
 
             @Override public void onError(String message) {
@@ -1338,6 +1389,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
     @Override protected void onDestroy() {
         DevicePairing.stopObservingLibrary(peerLibraryChanged);
+        AutoLyricsCoordinator.get(this).removeListener(autoLyricsListener);
         main.removeCallbacks(refreshAfterSync);
         if (controller != null) controller.clearListener(this);
         if (bound) {

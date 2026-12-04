@@ -365,4 +365,14 @@
     <string name="update_err_http">GitHub 返回错误（HTTP %1$d）</string>
     <string name="update_err_network">无法连接到 GitHub，请检查网络或稍后重试。</string>
     <string name="update_err_checksum">安装包 SHA-256 校验未通过，已清除下载文件。</string>
+
+    <string name="track_menu_fetch_lyrics">匹配在线歌词</string>
+    <string name="track_menu_fetch_romaji">获取日文罗马音</string>
+    <string name="msg_auto_fetching">正在匹配…</string>
+    <string name="msg_auto_lyrics_found">已匹配歌词</string>
+    <string name="msg_auto_lyrics_and_romaji_found">已匹配歌词与日文罗马音</string>
+    <string name="msg_auto_romaji_found">已获取日文罗马音</string>
+    <string name="msg_auto_lyrics_not_found">未找到匹配的歌词</string>
+    <string name="msg_auto_romaji_not_found">未找到可用的罗马音</string>
+    <string name="msg_auto_fetch_network_error">网络连接失败，请稍后重试</string>
 </resources>

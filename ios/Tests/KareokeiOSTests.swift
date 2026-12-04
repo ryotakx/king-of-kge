@@ -523,4 +523,113 @@ final class KareokeiOSTests: XCTestCase {
         XCTAssertEqual(info.assetSize, 123456)
         XCTAssertNotNil(info.sha256URL)
     }
+
+    func testJapaneseDetectionMatchingAndRomajiAlignment() throws {
+        let jp = """
+        [00:00.00] 作词 : 米津玄師
+        [00:01.00]夢ならばどれほどよかったでしょう
+        [00:06.00]未だにあなたのことを夢にみる
+        [00:12.00]忘れた物を取りに帰るように
+        """
+        XCTAssertTrue(JapaneseDetector.isJapaneseLyrics(jp))
+
+        let cn = """
+        [00:01.00]我的世界里の一点星光
+        [00:05.00]还没有来得及告别
+        [00:10.00]转身却走过春秋冬夏
+        """
+        XCTAssertFalse(JapaneseDetector.isJapaneseLyrics(cn))
+
+        XCTAssertFalse(LyricsFetcher.isSearchableTitle("Track 01"))
+        XCTAssertTrue(LyricsFetcher.scoreCandidate(
+            localTitle: "Lemon", localArtist: "米津玄師", localDurationSec: 256,
+            candTitle: "Lemon", candArtist: "米津玄師", candDurationSec: 256.5
+        ) > 0)
+        XCTAssertTrue(LyricsFetcher.scoreCandidate(
+            localTitle: "Lemon", localArtist: "米津玄師", localDurationSec: 256,
+            candTitle: "Lemon (Live)", candArtist: "米津玄師", candDurationSec: 256
+        ) < 0)
+        XCTAssertTrue(LyricsFetcher.scoreCandidate(
+            localTitle: "晴天", localArtist: "周杰伦", localDurationSec: 269,
+            candTitle: "晴天", candArtist: "某翻唱", candDurationSec: 269
+        ) < 0)
+
+        let local = Lyrics.parseText("""
+        [00:15.00]真っ白な心に惹かれ
+        [00:22.70]真実をさまよえば
+        [00:30.40]真っ黒なところはぶち抜かれ
+        [00:38.20]真新しい風に抱かれた
+        """).lines()
+        let neLrc = """
+        [00:15.042]真っ白な⼼に惹かれ
+        [00:22.763]真実をさまよえば
+        [00:30.463]真っ⿊なところはぶち抜かれ
+        [00:38.219]真新しい風にまた抱かれた
+        """
+        let neRoma = """
+        [00:15.042] ma sshi ro na ko ko ro ni hi ka re
+        [00:22.763] shi nn ji tsu wo sa ma yo e ba
+        [00:30.463] ma kku ro na to ko ro wa bu chi nu ka re
+        [00:38.219] ma a ta ra shi i ka ze ni ma ta da ka re ta
+        """
+        let aligned = RomajiAligner.align(localLines: local, neteaseLrc: neLrc, neteaseRomalrc: neRoma)
+        XCTAssertEqual(aligned.count, 4)
+        XCTAssertEqual(aligned["真っ白な心に惹かれ"], "ma sshi ro na ko ko ro ni hi ka re")
+        XCTAssertEqual(aligned["真っ黒なところはぶち抜かれ"], "ma kku ro na to ko ro wa bu chi nu ka re")
+        XCTAssertEqual(aligned["真新しい風に抱かれた"], "ma a ta ra shi i ka ze ni ma ta da ka re ta")
+
+        let cleanLrc = """
+        [00:02.67]夢ならばどれほどよかったでしょう
+        [00:07.88]未だにあなたのことを夢にみる
+        [00:13.21]忘れた物を取りに帰るように
+        [00:18.55]古びた思い出の埃を払う
+        """
+        XCTAssertFalse(LyricsFetcher.looksBilingualOrNoisyLyrics(cleanLrc))
+
+        let bilingualDupTs = """
+        [00:02.67]夢ならばどれほどよかったでしょう
+        [00:02.67]Nếu tất cả chỉ là một giấc mơ thì thật tốt biết bao
+        [00:07.88]未だにあなたのことを夢にみる
+        [00:07.88]Cho đến bây giờ tôi vẫn thấy hình bóng của em
+        """
+        XCTAssertTrue(LyricsFetcher.looksBilingualOrNoisyLyrics(bilingualDupTs))
+    }
+
+    func testRomajiStoreLifecycleAndPeerSyncValidation() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try TrackLibrary(root: dir.appendingPathComponent("lib", isDirectory: true))
+
+        let wavURL = dir.appendingPathComponent("米津玄師 - Lemon.wav")
+        _ = try writeStereoSineWAV(at: wavURL, seconds: 1.0)
+        let lrcURL = dir.appendingPathComponent("米津玄師 - Lemon.lrc")
+        try Data("[00:01.00]夢ならばどれほどよかったでしょう\n[00:05.00]未だにあなたのことを夢にみる\n[00:09.00]忘れた物を取りに帰るように\n".utf8).write(to: lrcURL)
+
+        let res = try await library.addFiles([wavURL, lrcURL])
+        XCTAssertEqual(res.added, 1)
+        let songID = try XCTUnwrap(res.importedSongIDs.first)
+
+        let savedOK = try await library.saveAutoRomaji([
+            "夢ならばどれほどよかったでしょう": "yu me na ra ba",
+            "未だにあなたのことを夢にみる": "i ma da ni",
+            "忘れた物を取りに帰るように": "wa su re ta mo no wo"
+        ], source: "netease", for: songID)
+        XCTAssertTrue(savedOK)
+        let romajiDir = await library.romajiDirectory
+        XCTAssertTrue(RomajiStore.exists(for: songID, in: romajiDir))
+
+        let snapshot = try await library.peerSnapshot()
+        XCTAssertEqual(snapshot.count, 1)
+        XCTAssertNotNil(snapshot[0].track.romaji)
+        XCTAssertNotNil(snapshot[0].romajiFile)
+
+        // Replacing lyrics clears stale romaji
+        let cnLrcURL = dir.appendingPathComponent("replace.lrc")
+        try Data("[00:01.00]新歌词\n".utf8).write(to: cnLrcURL)
+        try await library.importLyrics(cnLrcURL, song: songID, replace: true)
+        XCTAssertFalse(RomajiStore.exists(for: songID, in: romajiDir))
+
+        // Invalid peer romaji bytes rejected
+        XCTAssertThrowsError(try RomajiStore.saveValidatedPeerData(Data("{\"version\":2}".utf8), for: songID, in: romajiDir))
+    }
 }

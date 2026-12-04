@@ -148,7 +148,8 @@ public final class LyricsAdapter extends RecyclerView.Adapter<LyricsAdapter.Hold
             h.text.setScaleY(1f);
             h.loopBar.setVisibility(View.INVISIBLE);
             h.row.setBackground(null);
-            h.text.setText(plainLines.get(position));
+            h.text.setText(RomajiTextHelper.formatLine(ctx, plainLines.get(position),
+                    romajiAssets, showRomaji, palette.inkSecondary));
             h.text.setTextSize(17);
             h.text.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
             h.text.setTextColor(palette.inkSecondary);

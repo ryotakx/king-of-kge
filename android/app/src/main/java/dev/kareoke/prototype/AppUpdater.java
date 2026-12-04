@@ -350,7 +350,7 @@ final class AppUpdater {
             while ((n = stream.read(buf)) != -1) {
                 out.write(buf, 0, n);
             }
-            return out.toString(StandardCharsets.UTF_8);
+            return out.toString(StandardCharsets.UTF_8.name());
         }
     }
 

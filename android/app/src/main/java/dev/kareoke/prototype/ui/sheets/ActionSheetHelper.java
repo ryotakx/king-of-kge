@@ -10,6 +10,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import dev.kareoke.prototype.LibraryRepository;
 import dev.kareoke.prototype.R;
 import dev.kareoke.prototype.TrackEntity;
 import dev.kareoke.prototype.ui.ThemePalette;
@@ -34,6 +35,7 @@ public final class ActionSheetHelper {
 
     public interface TrackActionListener {
         void onImportLyrics(TrackEntity track);
+        default void onManualFetch(TrackEntity track) {}
         void onAdjustLyricsOffset(TrackEntity track);
         void onRenameTrack(TrackEntity track);
         void onDeleteTrack(TrackEntity track);
@@ -104,6 +106,14 @@ public final class ActionSheetHelper {
     public static void showTrackMenu(Context context, ThemePalette palette,
                                      TrackEntity track, boolean showOffsetOption,
                                      TrackActionListener listener) {
+        showTrackMenu(context, palette, track, showOffsetOption,
+                LibraryRepository.TrackManualFetchMode.NONE, listener);
+    }
+
+    public static void showTrackMenu(Context context, ThemePalette palette,
+                                     TrackEntity track, boolean showOffsetOption,
+                                     LibraryRepository.TrackManualFetchMode fetchMode,
+                                     TrackActionListener listener) {
         LinearLayout body = new LinearLayout(context);
         body.setOrientation(LinearLayout.VERTICAL);
 
@@ -133,6 +143,19 @@ public final class ActionSheetHelper {
             holder[0].dismiss();
             listener.onImportLyrics(track);
         });
+        if (fetchMode == LibraryRepository.TrackManualFetchMode.FETCH_LYRICS) {
+            addActionItem(body, context, palette, R.drawable.ic_search,
+                    context.getString(R.string.track_menu_fetch_lyrics), false, () -> {
+                holder[0].dismiss();
+                listener.onManualFetch(track);
+            });
+        } else if (fetchMode == LibraryRepository.TrackManualFetchMode.FETCH_ROMAJI) {
+            addActionItem(body, context, palette, R.drawable.ic_search,
+                    context.getString(R.string.track_menu_fetch_romaji), false, () -> {
+                holder[0].dismiss();
+                listener.onManualFetch(track);
+            });
+        }
         if (showOffsetOption) {
             addActionItem(body, context, palette, R.drawable.ic_offset,
                     context.getString(R.string.track_menu_lyrics_offset), false, () -> {

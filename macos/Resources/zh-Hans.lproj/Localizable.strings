@@ -77,6 +77,15 @@
 "song.action.generate_accompaniment" = "生成伴奏";
 "song.action.retry_accompaniment" = "重新生成伴奏";
 "song.action.remove" = "移除本机副本";
+"song.action.fetch_lyrics" = "匹配在线歌词";
+"song.action.fetch_romaji" = "获取日文罗马音";
+"lyrics.fetch.loading" = "正在匹配…";
+"lyrics.fetch.found" = "已匹配歌词";
+"lyrics.fetch.found_both" = "已匹配歌词与日文罗马音";
+"lyrics.fetch.romaji_found" = "已获取日文罗马音";
+"lyrics.fetch.not_found" = "未找到匹配的歌词";
+"lyrics.fetch.romaji_not_found" = "未找到可用的罗马音";
+"lyrics.fetch.network_error" = "网络连接失败，请稍后重试";
 
 "delete.title" = "移除本机副本？";
 "delete.message" = "将从本机曲库移除「%@」的应用内音频副本、歌词、伴奏和练习记录；原始文件不会被删除。";
@@ -289,6 +298,7 @@
 "peersync.kind.audio" = "原曲";
 "peersync.kind.lyrics" = "歌词";
 "peersync.kind.accompaniment" = "伴奏";
+"peersync.kind.romaji" = "罗马音";
 "peersync.err.invalid_status" = "手机返回的传输状态无效。";
 "peersync.err.disconnect_unconfirmed" = "手机没有确认断开连接。";
 "peersync.err.cannot_begin_send" = "手机无法开始接收曲库。";

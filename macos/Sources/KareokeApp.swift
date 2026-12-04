@@ -162,6 +162,19 @@ struct WorkspaceView: View {
             Button(L("common.ok"), role: .cancel) {}
         } message: { Text(workspace.error ?? workspace.player.failure ?? "") }
         .onReceive(saveTick) { _ in Task { await workspace.remember() } }
+        .overlay(alignment: .bottom) {
+            if let toast = workspace.toastMessage {
+                Text(toast)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(palette.onPrimary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .background(palette.ink.opacity(0.88), in: Capsule())
+                    .padding(.bottom, 26)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: workspace.toastMessage)
     }
 
     private var sidebarResizer: some View {
@@ -315,6 +328,12 @@ struct SongActions: View {
         Button(L(song.lyrics == nil ? "song.action.import_lyrics" : "song.action.replace_lyrics")) {
             workspace.chooseSidecar(song, lyrics: true)
         }
+        let fetchKind = workspace.manualFetchKind(for: song)
+        if fetchKind != .none {
+            Button(L(fetchKind == .lyrics ? "song.action.fetch_lyrics" : "song.action.fetch_romaji")) {
+                workspace.manualFetchLyricsOrRomaji(song)
+            }
+        }
         Button(L(song.accompaniment == nil ? "song.action.import_accompaniment" : "song.action.replace_accompaniment")) {
             workspace.chooseSidecar(song, lyrics: false)
         }
@@ -347,6 +366,17 @@ struct SongActionsPopover: View {
             ) {
                 dismissPopover()
                 workspace.chooseSidecar(song, lyrics: true)
+            }
+            let fetchKind = workspace.manualFetchKind(for: song)
+            if fetchKind != .none {
+                MorandiMenuRow(
+                    title: L(fetchKind == .lyrics ? "song.action.fetch_lyrics" : "song.action.fetch_romaji"),
+                    systemImage: "magnifyingglass",
+                    palette: palette
+                ) {
+                    dismissPopover()
+                    workspace.manualFetchLyricsOrRomaji(song)
+                }
             }
             MorandiMenuRow(
                 title: L(song.accompaniment == nil ? "song.action.import_accompaniment" : "song.action.replace_accompaniment"),

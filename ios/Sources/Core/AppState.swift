@@ -84,8 +84,10 @@ enum FilePickerTarget: Identifiable {
     var busy = false
     var error: String?
     var toastMessage: String?
+    var romajiRevision = 0
 
     @ObservationIgnored let library: TrackLibrary?
+    @ObservationIgnored private let autoLyrics = AutoLyricsCoordinator()
     @ObservationIgnored private let preferences = UserDefaults.standard
     @ObservationIgnored private var initialized = false
     @ObservationIgnored private var selection = UUID()
@@ -117,7 +119,10 @@ enum FilePickerTarget: Identifiable {
         }
         devicePairing.configure(
             library: library,
-            onLibraryChanged: { [weak self] in await self?.refresh() },
+            onLibraryChanged: { [weak self] in
+                self?.romajiRevision += 1
+                await self?.refresh()
+            },
             onTransferStateChanged: { [weak self] transferring in
                 self?.handleTransferStateChanged(transferring)
             }
@@ -159,6 +164,12 @@ enum FilePickerTarget: Identifiable {
                 return a.id < b.id
             }
         }
+    }
+
+    var romajiDirectory: URL? { library?.romajiDirectory }
+
+    func romajiAssets(for song: Song) -> Lyrics.RomajiAssets {
+        Lyrics.romajiAssets(for: song.id, localDirectory: library?.romajiDirectory)
     }
 
     func restore() async {
@@ -272,6 +283,7 @@ enum FilePickerTarget: Identifiable {
                     } else if let firstError = result.details.first {
                         error = firstError
                     }
+                    enqueueAutoLyrics(result.importedSongIDs)
                 } catch {
                     self.error = error.localizedDescription
                 }
@@ -281,7 +293,9 @@ enum FilePickerTarget: Identifiable {
             change {
                 try await $0.importLyrics(url, song: song.id, replace: true)
             } onDone: { [weak self] in
+                self?.romajiRevision += 1
                 self?.showToast(L("practice.status.lyrics_imported"))
+                self?.enqueueAutoLyrics([song.id])
             }
         case .songAccompaniment(let song):
             guard let url = urls.first else { return }
@@ -328,6 +342,7 @@ enum FilePickerTarget: Identifiable {
             guard let library else { return }
             do {
                 try await library.remove(song.id)
+                romajiRevision += 1
                 await refresh()
                 if currentSong == nil, let next = preferredSong {
                     loadWithoutPlaying(next)
@@ -343,10 +358,59 @@ enum FilePickerTarget: Identifiable {
         change { try await $0.changeLyricsOffset(song.id, by: amount) }
     }
 
-    func refreshAfterBrowserImport() async {
+    func refreshAfterBrowserImport(importedSongIDs: [String] = []) async {
         await refresh()
         if currentSong == nil, let song = preferredSong {
             loadWithoutPlaying(song)
+        }
+        enqueueAutoLyrics(importedSongIDs)
+    }
+
+    func manualFetchKind(for song: Song) -> ManualFetchKind {
+        let current = songs.first { $0.id == song.id } ?? song
+        guard let lyrics = current.lyrics else { return .lyrics }
+        guard JapaneseDetector.isJapaneseLyrics(lyrics.raw) else { return .none }
+        let assets = romajiAssets(for: current)
+        if !assets.isEmpty {
+            let lines = RomajiAligner.extractLyricLines(lyrics)
+            let hasAny = lines.contains { assets.tokens(for: $0.text) != nil || assets.lineReading(for: $0.text) != nil }
+            if hasAny { return .none }
+        }
+        return .romaji
+    }
+
+    func manualFetchLyricsOrRomaji(_ song: Song) {
+        guard let library else { return }
+        showToast(L("lyrics.fetch.loading"))
+        Task {
+            let outcome = await autoLyrics.fetchManual(songID: song.id, library: library)
+            if outcome == .lyricsAndRomajiAdded || outcome == .lyricsAdded || outcome == .romajiAdded {
+                romajiRevision += 1
+                await refresh()
+            }
+            switch outcome {
+            case .lyricsAndRomajiAdded: showToast(L("lyrics.fetch.found_both"))
+            case .lyricsAdded: showToast(L("lyrics.fetch.found"))
+            case .romajiAdded: showToast(L("lyrics.fetch.romaji_found"))
+            case .notFoundLyrics: showToast(L("lyrics.fetch.not_found"))
+            case .notFoundRomaji: showToast(L("lyrics.fetch.romaji_not_found"))
+            case .networkError: showToast(L("lyrics.fetch.network_error"))
+            case .alreadyComplete: break
+            }
+        }
+    }
+
+    private func enqueueAutoLyrics(_ songIDs: [String]) {
+        guard let library, !songIDs.isEmpty else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            await autoLyrics.enqueueAuto(songIDs: songIDs, library: library) { [weak self] _, lyricsAdded, romajiAdded in
+                guard let self else { return }
+                if romajiAdded { self.romajiRevision += 1 }
+                if lyricsAdded || romajiAdded {
+                    await self.refresh()
+                }
+            }
         }
     }
 
@@ -484,7 +548,7 @@ struct ReleaseInfo: Equatable, Sendable {
 
     static var currentVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.4.0"
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.5.0"
     }
 
     private(set) var state: State = .idle

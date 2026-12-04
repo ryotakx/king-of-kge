@@ -625,7 +625,8 @@ final class PeerClientConnection: @unchecked Sendable {
                     "status": "ok",
                     "items": try slice.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) },
                     "excluded": [String](),
-                    "pushProtocol": 1
+                    "pushProtocol": 1,
+                    "romajiSync": true
                 ]
                 if end < list.count { reply["next"] = end }
                 try await writeControl(reply, on: connection)
@@ -696,8 +697,13 @@ final class PeerClientConnection: @unchecked Sendable {
                         try await connection.send(PeerFraming.frame(chunk, type: 2), timeout: 30)
                         cursor += count
                     }
-                case .audio, .accompaniment:
-                    let fileURL = (kind == .audio) ? entry.audioFile : entry.accompanimentFile
+                case .audio, .accompaniment, .romaji:
+                    let fileURL: URL? = switch kind {
+                    case .audio: entry.audioFile
+                    case .accompaniment: entry.accompanimentFile
+                    case .romaji: entry.romajiFile
+                    case .lyrics: nil
+                    }
                     guard let fileURL,
                           let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                           UInt64(size) == asset.bytes else {

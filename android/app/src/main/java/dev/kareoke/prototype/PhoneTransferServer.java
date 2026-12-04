@@ -197,6 +197,7 @@ public final class PhoneTransferServer implements AutoCloseable {
         Map<String,Integer> audioNames=new HashMap<>();
         for(Part p:parts){String n=p.name.toLowerCase(Locale.ROOT);if(!isAccompaniment(p.name) && (n.endsWith(".ncm")||n.endsWith(".flac")||n.endsWith(".mp3")||n.endsWith(".m4a")||n.endsWith(".aac")||n.endsWith(".wav")))audioNames.put(key(p.name),audioNames.getOrDefault(key(p.name),0)+1);}
         int ok=0,reused=0,failed=0,conflict=0;StringBuilder detail=new StringBuilder();
+        List<String> autoFetchIds = new ArrayList<>();
         for(Part p:parts){if(!running || Thread.currentThread().isInterrupted())break; String low=p.name.toLowerCase(Locale.ROOT);if(isAccompaniment(p.name) || !(low.endsWith(".ncm")||low.endsWith(".flac")||low.endsWith(".mp3")||low.endsWith(".m4a")||low.endsWith(".aac")||low.endsWith(".wav")))continue;
             File audio=p.file;try{
                 if(low.endsWith(".ncm")){audio=new File(stage,UUID.randomUUID()+".decoded");NcmDecoder.decode(p.file,audio);}
@@ -209,6 +210,7 @@ public final class PhoneTransferServer implements AutoCloseable {
                     library.importComputerAccompanimentBlocking(track, companion.get(0).file);
                 }
                 if(existed) reused++; else ok++; detail.append(lctx.getString(existed ? R.string.server_item_exists : R.string.server_item_imported, p.name)).append('\n');
+                boolean shouldAutoFetch = !existed;
                 List<Part> matches=lyrics.get(key(p.name));
                 if(matches!=null && (matches.size()!=1 || audioNames.getOrDefault(key(p.name),0)!=1)) {
                     conflict++; detail.append(lctx.getString(R.string.server_lyrics_ambiguous, p.name)).append('\n');
@@ -217,9 +219,16 @@ public final class PhoneTransferServer implements AutoCloseable {
                     String text=normalizeLyrics(sourceText);
                     LibraryRepository.SyncedLyricsResult r=library.importPhoneLyricsBlocking(track,sourceText,text);
                     if(r.conflict){conflict++;detail.append(lctx.getString(R.string.server_lyrics_conflict, p.name)).append('\n');}
+                    else if(r.updated) { shouldAutoFetch = true; }
                 } catch(Exception lyricError) { conflict++; detail.append(lctx.getString(R.string.server_lyrics_failed, p.name)).append('\n'); }
+                if (shouldAutoFetch || library.getLyricsBlocking(track.id) == null) {
+                    autoFetchIds.add(track.id);
+                }
             }catch(Exception e){failed++;detail.append(lctx.getString(R.string.server_item_failed, p.name, e.getMessage() == null ? "" : e.getMessage())).append('\n');}
             finally{if(audio!=p.file)audio.delete();}
+        }
+        if (!autoFetchIds.isEmpty()) {
+            AutoLyricsCoordinator.get(context).enqueueAuto(autoFetchIds);
         }
         ImportResult result = new ImportResult();
         result.added = ok; result.reused = reused; result.failed = failed;

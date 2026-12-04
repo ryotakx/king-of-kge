@@ -72,8 +72,8 @@ struct PracticeView: View {
         .onDisappear {
             manualScrollResumeTask?.cancel()
         }
-        .task(id: song.id) {
-            romajiAssets = Lyrics.romajiAssets(for: song.id)
+        .task(id: "\(song.id)-\(workspace.romajiRevision)") {
+            romajiAssets = workspace.romajiAssets(for: song)
         }
     }
 

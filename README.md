@@ -18,6 +18,7 @@
 - **找到适合自己的调和速度**。升降调和变速可以独立调节。改变速度时，歌词与循环仍使用原曲的时间轴。
 - **从原唱过渡到伴奏**。在设备上生成伴奏，或导入同名的 `.instrumental.flac`。在原唱、半开麦和纯伴奏之间切换，也可以调节原声比例。
 - **在手机和电脑之间接着练**。同一 Wi-Fi 下扫码或输入 6 位数字配对，手动传送曲目、歌词和伴奏。应用在本机保存每首歌的播放位置和练习设置。
+- **自动匹配歌词与日文罗马音**。本地导入无歌词歌曲时自动匹配在线同步歌词；若为日语歌词，自动对齐日文罗马音并在歌词下方展示（可用 `あ` 开关切换）。设备间本地互传不触发联网请求，已获取的罗马音会随曲目一并离线同步。
 - **手动检查更新**。在三端设置页可手动检查 GitHub 最新版本更新，Android 支持下载校验后直接调起安装器，macOS 支持下载校验并打开安装包，iOS 可跳转发布页或分享 `.ipa` 链接给电脑端 Sideloadly 更新。
 
 <p align="center">
@@ -43,12 +44,12 @@
 ./deploy.sh ios --simulator --open
 ```
 
-未签名安装包会生成到 `ios/.build/KingOfKge-1.4.0-ios-unsigned.ipa`。
+未签名安装包会生成到 `ios/.build/KingOfKge-1.5.0-ios-unsigned.ipa`。
 
 #### 使用 Sideloadly 安装到 iPhone（无需付费 Apple 开发者账号）
 
 1. 在 Windows 或 macOS 电脑安装 [Sideloadly](https://sideloadly.io/)，用数据线将 iPhone 连接到电脑并信任此电脑（开启 Wi-Fi 自动续签还需先配置好无线配对：macOS 在访达勾选「在 Wi-Fi 上显示此 iPhone」；Windows 需安装非商店版官方 iTunes / Apple Devices 与 Bonjour 服务）。
-2. 打开 Sideloadly，将 `KingOfKge-1.4.0-ios-unsigned.ipa` 拖入窗口，填入自己的免费 Apple ID 账号，建议勾选 **Automatic Refresh（自动刷新）** 后点击 **Start** 开始签名安装（首次需要按提示输入 Apple ID 密码与双重验证码）。
+2. 打开 Sideloadly，将 `KingOfKge-1.5.0-ios-unsigned.ipa` 拖入窗口，填入自己的免费 Apple ID 账号，建议勾选 **Automatic Refresh（自动刷新）** 后点击 **Start** 开始签名安装（首次需要按提示输入 Apple ID 密码与双重验证码）。
 3. 首次安装后，在 iPhone 上完成两次系统授权：
    - 打开「设置 → 通用 → VPN 与设备管理」，信任你自己的 Apple ID 开发者证书；
    - 打开「设置 → 隐私与安全性 → 开发者模式」并开启（需按系统提示重启一次手机）。

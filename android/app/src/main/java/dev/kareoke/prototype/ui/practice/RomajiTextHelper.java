@@ -6,8 +6,10 @@ import android.graphics.Paint;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.AbsoluteSizeSpan;
+import android.text.style.ForegroundColorSpan;
 import android.text.style.ReplacementSpan;
 import dev.kareoke.prototype.LrcParser;
+import dev.kareoke.prototype.RomajiStore;
 import dev.kareoke.prototype.TrackEntity;
 import dev.kareoke.prototype.ui.UiUtil;
 import java.io.ByteArrayOutputStream;
@@ -38,19 +40,48 @@ public final class RomajiTextHelper {
     private RomajiTextHelper() {}
 
     public static Assets load(Context context, TrackEntity track, List<LrcParser.Line> lyricLines) {
-        if (track == null || track.contentSha256 == null
-                || !track.contentSha256.matches("[0-9a-f]{64}")) {
+        if (track == null) {
             return new Assets(new JSONObject(), new JSONObject(), false);
         }
-        JSONObject lines = readAsset(context, "romaji/" + track.contentSha256 + ".json");
-        JSONObject aligned = readAsset(context, "romaji/" + track.contentSha256 + ".aligned.json");
+        JSONObject lines = new JSONObject();
+        JSONObject aligned = new JSONObject();
+        if (RomajiStore.exists(context, track.id)) {
+            lines = RomajiStore.loadLines(context, track.id);
+            aligned = RomajiStore.loadAligned(context, track.id);
+        } else if (track.contentSha256 != null && track.contentSha256.matches("[0-9a-f]{64}")) {
+            lines = readAsset(context, "romaji/" + track.contentSha256 + ".json");
+            aligned = readAsset(context, "romaji/" + track.contentSha256 + ".aligned.json");
+        }
         boolean available = false;
         if (lyricLines != null) {
             for (LrcParser.Line line : lyricLines) {
-                if (lines.has(line.text)) {
+                if (lines.has(line.text) || aligned.has(line.text)) {
                     available = true;
                     break;
                 }
+            }
+        }
+        return new Assets(lines, aligned, available);
+    }
+
+    public static Assets loadForPlain(Context context, TrackEntity track, List<String> plainLines) {
+        if (track == null || plainLines == null || plainLines.isEmpty()) {
+            return new Assets(new JSONObject(), new JSONObject(), false);
+        }
+        JSONObject lines = new JSONObject();
+        JSONObject aligned = new JSONObject();
+        if (RomajiStore.exists(context, track.id)) {
+            lines = RomajiStore.loadLines(context, track.id);
+            aligned = RomajiStore.loadAligned(context, track.id);
+        } else if (track.contentSha256 != null && track.contentSha256.matches("[0-9a-f]{64}")) {
+            lines = readAsset(context, "romaji/" + track.contentSha256 + ".json");
+            aligned = readAsset(context, "romaji/" + track.contentSha256 + ".aligned.json");
+        }
+        boolean available = false;
+        for (String line : plainLines) {
+            if (lines.has(line) || aligned.has(line)) {
+                available = true;
+                break;
             }
         }
         return new Assets(lines, aligned, available);
@@ -72,6 +103,9 @@ public final class RomajiTextHelper {
         SpannableString display = new SpannableString(text + "\n" + reading);
         int start = text.length() + 1;
         display.setSpan(new AbsoluteSizeSpan(13, true), start, display.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        int muted = (readingColor & 0x00FFFFFF) | (Math.round(0.78f * 255) << 24);
+        display.setSpan(new ForegroundColorSpan(muted), start, display.length(),
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         return display;
     }

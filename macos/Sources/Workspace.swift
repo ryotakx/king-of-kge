@@ -48,8 +48,11 @@ enum LibrarySortDirection: String {
     var generationProgress = 0.0
     var generationFailures: [String: String] = [:]
     var storage = LibraryStorage()
+    var romajiRevision = 0
+    var toastMessage: String?
 
     @ObservationIgnored private let library: TrackLibrary?
+    @ObservationIgnored private let autoLyrics = AutoLyricsCoordinator()
     @ObservationIgnored private let preferences = UserDefaults.standard
     @ObservationIgnored private var selection = UUID()
     @ObservationIgnored private var playOnLoad = false
@@ -57,6 +60,7 @@ enum LibrarySortDirection: String {
     @ObservationIgnored private var generationTask: Task<Void, Never>?
     @ObservationIgnored private var requested: Set<String> = []
     @ObservationIgnored private var generationIsAutomatic = false
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
 
     init() {
         do { library = try TrackLibrary() }
@@ -117,7 +121,12 @@ enum LibrarySortDirection: String {
 
     var syncLibrary: TrackLibrary? { library }
 
+    func romajiAssets(for song: Song) -> Lyrics.RomajiAssets {
+        Lyrics.romajiAssets(for: song.id, localDirectory: library?.romajiDirectory)
+    }
+
     func refreshAfterSync() async {
+        romajiRevision += 1
         await refresh()
         if selectedSongID == nil, let song = preferredSong { select(song) }
     }
@@ -274,9 +283,11 @@ enum LibrarySortDirection: String {
         Task {
             defer { busy = false }
             do {
-                importResult = try await library.add(files, from: linked)
+                let res = try await library.add(files, from: linked)
+                importResult = res
                 await refresh()
                 if selectedSongID == nil, let song = preferredSong { select(song) }
+                enqueueAutoLyrics(res.importedSongIDs)
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -301,6 +312,7 @@ enum LibrarySortDirection: String {
             guard let library else { return }
             do {
                 try await library.remove(song.id)
+                romajiRevision += 1
                 await refresh()
                 if selectedSongID == nil, let song = preferredSong { select(song) }
             } catch { self.error = error.localizedDescription }
@@ -322,17 +334,83 @@ enum LibrarySortDirection: String {
             self?.change { library in
                 if lyrics { try await library.importLyrics(url, song: song.id, replace: true) }
                 else { try await library.importAccompaniment(url, song: song.id) }
+            } onDone: { [weak self] in
+                if lyrics {
+                    self?.romajiRevision += 1
+                    self?.enqueueAutoLyrics([song.id])
+                }
             }
         }
     }
 
-    private func change(_ operation: @escaping (TrackLibrary) async throws -> Void) {
+    private func change(_ operation: @escaping (TrackLibrary) async throws -> Void,
+                        onDone: (@MainActor () -> Void)? = nil) {
         guard let library else { return }
         Task {
             do {
                 try await operation(library)
                 await refresh()
+                onDone?()
             } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    func manualFetchKind(for song: Song) -> ManualFetchKind {
+        let current = songs.first { $0.id == song.id } ?? song
+        guard let lyrics = current.lyrics else { return .lyrics }
+        guard JapaneseDetector.isJapaneseLyrics(lyrics.raw) else { return .none }
+        let assets = romajiAssets(for: current)
+        if !assets.isEmpty {
+            let lines = RomajiAligner.extractLyricLines(lyrics)
+            let hasAny = lines.contains { assets.tokens(for: $0.text) != nil || assets.lineReading(for: $0.text) != nil }
+            if hasAny { return .none }
+        }
+        return .romaji
+    }
+
+    func manualFetchLyricsOrRomaji(_ song: Song) {
+        guard let library else { return }
+        showToast(L("lyrics.fetch.loading"))
+        Task {
+            let outcome = await autoLyrics.fetchManual(songID: song.id, library: library)
+            if outcome == .lyricsAndRomajiAdded || outcome == .lyricsAdded || outcome == .romajiAdded {
+                romajiRevision += 1
+                await refresh()
+            }
+            switch outcome {
+            case .lyricsAndRomajiAdded: showToast(L("lyrics.fetch.found_both"))
+            case .lyricsAdded: showToast(L("lyrics.fetch.found"))
+            case .romajiAdded: showToast(L("lyrics.fetch.romaji_found"))
+            case .notFoundLyrics: showToast(L("lyrics.fetch.not_found"))
+            case .notFoundRomaji: showToast(L("lyrics.fetch.romaji_not_found"))
+            case .networkError: showToast(L("lyrics.fetch.network_error"))
+            case .alreadyComplete: break
+            }
+        }
+    }
+
+    private func enqueueAutoLyrics(_ songIDs: [String]) {
+        guard let library, !songIDs.isEmpty else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            await autoLyrics.enqueueAuto(songIDs: songIDs, library: library) { [weak self] _, lyricsAdded, romajiAdded in
+                guard let self else { return }
+                if romajiAdded { self.romajiRevision += 1 }
+                if lyricsAdded || romajiAdded {
+                    await self.refresh()
+                }
+            }
+        }
+    }
+
+    func showToast(_ text: String) {
+        guard !text.isEmpty else { return }
+        toastTask?.cancel()
+        toastMessage = text
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.4))
+            guard !Task.isCancelled else { return }
+            self?.toastMessage = nil
         }
     }
 

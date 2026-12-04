@@ -405,6 +405,7 @@ public final class LibraryRepository {
                     deletedFile.deleteOnExit();
                 deleteDecodedCache(deleted);
                 deleteAccompaniment(deleted);
+                RomajiStore.delete(context, deleted.id);
                 List<TrackEntity> tracks = dao.getTracks();
                 CurrentTrack next = null;
                 for (TrackEntity candidate : tracks) {
@@ -603,6 +604,13 @@ public final class LibraryRepository {
         });
     }
 
+    void importPeerRomajiBlocking(TrackEntity track, File file) throws Exception {
+        if (track == null || dao.getTrack(track.id) == null) throw new IOException("歌曲已被移除");
+        if (RomajiStore.exists(context, track.id)) return;
+        byte[] bytes = Files.readAllBytes(file.toPath());
+        RomajiStore.saveValidatedPeerBytes(context, track.id, bytes);
+    }
+
     String currentTrackIdBlocking() {
         PracticeStateEntity state = dao.getPracticeState();
         return state == null ? null : state.trackId;
@@ -666,6 +674,66 @@ public final class LibraryRepository {
             return new SyncedLyricsResult(false, true, previous);
         }
         return storeSyncedLyricsBlocking(track, text, 0);
+    }
+
+    LyricsEntity storeAutoLyricsBlocking(String trackId, String text) throws IOException {
+        if (trackId == null || text == null || text.isBlank()) return null;
+        return database.runInTransaction(() -> {
+            TrackEntity track = dao.getTrack(trackId);
+            if (track == null || dao.getLyrics(trackId) != null) return null;
+            List<LrcParser.Line> parsed = LrcParser.parse(text);
+            LyricsEntity lyrics = new LyricsEntity(
+                    track.id, parsed.isEmpty() ? "text" : "lrc",
+                    text, 0, 1, "auto", 0, System.currentTimeMillis());
+            dao.putLyrics(lyrics);
+            return lyrics;
+        });
+    }
+
+    boolean hasAnyRomajiBlocking(TrackEntity track, List<LrcParser.Line> lines) {
+        if (track == null) return false;
+        if (RomajiStore.exists(context, track.id)) return true;
+        return dev.kareoke.prototype.ui.practice.RomajiTextHelper.load(context, track, lines).available;
+    }
+
+    public enum TrackManualFetchMode {
+        NONE,
+        FETCH_LYRICS,
+        FETCH_ROMAJI
+    }
+
+    void resolveTrackMenuState(String trackId, Callback<TrackMenuState> callback) {
+        worker.execute(() -> {
+            try {
+                TrackEntity track = dao.getTrack(trackId);
+                LyricsEntity lyrics = track == null ? null : dao.getLyrics(track.id);
+                TrackManualFetchMode mode = TrackManualFetchMode.NONE;
+                if (track != null) {
+                    if (lyrics == null) {
+                        mode = TrackManualFetchMode.FETCH_LYRICS;
+                    } else if (JapaneseDetector.isJapaneseLyrics(lyrics.rawText)) {
+                        List<LrcParser.Line> lines = RomajiAligner.extractLyricLines(lyrics.rawText);
+                        if (!hasAnyRomajiBlocking(track, lines)) {
+                            mode = TrackManualFetchMode.FETCH_ROMAJI;
+                        }
+                    }
+                }
+                TrackMenuState result = new TrackMenuState(lyrics != null, mode);
+                main.post(() -> callback.onResult(result));
+            } catch (Exception error) {
+                postError(callback, error);
+            }
+        });
+    }
+
+    static final class TrackMenuState {
+        final boolean hasLyrics;
+        final TrackManualFetchMode fetchMode;
+
+        TrackMenuState(boolean hasLyrics, TrackManualFetchMode fetchMode) {
+            this.hasLyrics = hasLyrics;
+            this.fetchMode = fetchMode;
+        }
     }
 
     SyncedLyricsResult storeSyncedLyricsBlocking(
@@ -980,6 +1048,7 @@ public final class LibraryRepository {
                 track.id, parsed.isEmpty() ? "text" : "lrc",
                 text, 0, revision, "local", 0, System.currentTimeMillis());
         dao.putLyrics(lyrics);
+        RomajiStore.delete(context, track.id);
         return lyrics;
     }
 

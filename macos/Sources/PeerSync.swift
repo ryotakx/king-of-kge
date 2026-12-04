@@ -2,15 +2,20 @@ import CryptoKit
 import Foundation
 
 enum PeerAssetKind: String, CaseIterable, Sendable {
-    case audio, lyrics, accompaniment
+    case audio, lyrics, accompaniment, romaji
 
     static let trackAssets: [Self] = [.audio, .lyrics, .accompaniment]
+
+    static func syncAssets(includeRomaji: Bool) -> [Self] {
+        includeRomaji ? [.audio, .lyrics, .accompaniment, .romaji] : trackAssets
+    }
 
     var limit: UInt64 {
         switch self {
         case .audio: 100 * 1024 * 1024
         case .lyrics: 2 * 1024 * 1024
         case .accompaniment: 300 * 1024 * 1024
+        case .romaji: UInt64(RomajiStore.maxBytes)
         }
     }
 
@@ -19,6 +24,7 @@ enum PeerAssetKind: String, CaseIterable, Sendable {
         case .audio: LBG("peersync.kind.audio")
         case .lyrics: LBG("peersync.kind.lyrics")
         case .accompaniment: LBG("peersync.kind.accompaniment")
+        case .romaji: LBG("peersync.kind.romaji")
         }
     }
 }
@@ -62,6 +68,24 @@ struct PeerTrack: Codable, Equatable, Sendable {
     let audio: PeerAsset
     let lyrics: PeerAsset?
     let accompaniment: PeerAsset?
+    let romaji: PeerAsset?
+
+    init(key: String, title: String, artist: String, format: String, frameHash: String?,
+         rate: UInt32, channels: UInt32, frames: UInt64,
+         audio: PeerAsset, lyrics: PeerAsset?, accompaniment: PeerAsset?, romaji: PeerAsset? = nil) {
+        self.key = key
+        self.title = title
+        self.artist = artist
+        self.format = format
+        self.frameHash = frameHash
+        self.rate = rate
+        self.channels = channels
+        self.frames = frames
+        self.audio = audio
+        self.lyrics = lyrics
+        self.accompaniment = accompaniment
+        self.romaji = romaji
+    }
 
     var valid: Bool {
         let validKey = if let frameHash {
@@ -71,7 +95,8 @@ struct PeerTrack: Codable, Equatable, Sendable {
             title.utf8.count <= 1024 && artist.utf8.count <= 1024 &&
             rate > 0 && channels > 0 && frames > 0 &&
             audio.validate(.audio) && lyrics?.validate(.lyrics) != false &&
-            accompaniment?.validate(.accompaniment) != false
+            accompaniment?.validate(.accompaniment) != false &&
+            romaji?.validate(.romaji) != false
     }
 
     func asset(_ kind: PeerAssetKind) -> PeerAsset? {
@@ -79,6 +104,7 @@ struct PeerTrack: Codable, Equatable, Sendable {
         case .audio: audio
         case .lyrics: lyrics
         case .accompaniment: accompaniment
+        case .romaji: romaji
         }
     }
 }
@@ -130,11 +156,13 @@ enum PeerSync {
         let items: [PeerTrack]?
         let excluded: [String]?
         let next: Int?
+        let romajiSync: Bool?
     }
 
     private struct Snapshot {
         var tracks: [PeerTrack] = []
         var excluded = Set<String>()
+        var romajiSync = false
     }
 
     private struct Download: Decodable {
@@ -174,7 +202,7 @@ enum PeerSync {
         let begun: PushStatus = try await request(["op": "begin-send"], on: connection)
         guard begun.status == "ok" else { throw LibraryError(LBG("peersync.err.cannot_begin_send")) }
         let snapshot = try await manifest(connection)
-        let preview = await library.peerPreview(snapshot.tracks, remoteDeleted: [], direction: .send)
+        let preview = await library.peerPreview(snapshot.tracks, remoteDeleted: [], direction: .send, includeRomaji: snapshot.romajiSync)
         let entries = preview.differences.filter(\.transferable)
         var result = try await transfer(entries, snapshot: snapshot, on: connection, device: device,
                                          library: library, progress: progress)
@@ -193,7 +221,7 @@ enum PeerSync {
                             progress: @Sendable (PeerTransferProgress) -> Void) async throws -> PeerPushReceipt {
         let snapshot = try await manifest(connection)
         guard snapshot.tracks.count <= count else { throw LibraryError(LBG("peersync.err.invalid_manifest")) }
-        let preview = await library.peerPreview(snapshot.tracks, remoteDeleted: [], direction: .receive)
+        let preview = await library.peerPreview(snapshot.tracks, remoteDeleted: [], direction: .receive, includeRomaji: snapshot.romajiSync)
         let entries = preview.differences.filter(\.transferable)
         let result = try await transfer(entries, snapshot: snapshot, on: connection, device: device,
                                         library: library, progress: progress)
@@ -322,6 +350,7 @@ enum PeerSync {
             }
             snapshot.tracks += items
             snapshot.excluded.formUnion(excluded)
+            if page.romajiSync == true { snapshot.romajiSync = true }
             guard let next = page.next else { break }
             guard next == cursor + max(items.count, excluded.count), next > cursor, next <= 10_000 else {
                 throw LibraryError(LBG("peersync.err.invalid_manifest_page"))

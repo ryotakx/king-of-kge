@@ -30,7 +30,7 @@ struct ReleaseInfo: Equatable, Sendable {
 
     static var currentVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.4.0"
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.5.0"
     }
 
     private(set) var state: State = .idle

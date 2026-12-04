@@ -50,6 +50,8 @@
 "import.browser.desc" = "备用：通过电脑浏览器选文件夹批量上传";
 
 "song.action.import_lyrics" = "导入或替换歌词";
+"song.action.fetch_lyrics" = "匹配在线歌词";
+"song.action.fetch_romaji" = "获取日文罗马音";
 "song.action.lyrics_offset" = "歌词时间偏移";
 "song.action.import_accompaniment" = "导入或替换伴奏";
 "song.action.generate_accompaniment" = "生成伴奏";
@@ -286,3 +288,10 @@
 "update.err.http" = "GitHub 返回错误（HTTP %d）";
 "update.err.invalid_response" = "无法解析版本信息。";
 "playback.route_disconnected" = "音频输出设备已断开，已暂停播放";
+"lyrics.fetch.loading" = "正在匹配…";
+"lyrics.fetch.found" = "已匹配歌词";
+"lyrics.fetch.found_both" = "已匹配歌词与日文罗马音";
+"lyrics.fetch.romaji_found" = "已获取日文罗马音";
+"lyrics.fetch.not_found" = "未找到匹配的歌词";
+"lyrics.fetch.romaji_not_found" = "未找到可用的罗马音";
+"lyrics.fetch.network_error" = "网络连接失败，请稍后重试";
