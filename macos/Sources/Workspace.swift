@@ -23,6 +23,7 @@ enum LibrarySortDirection: String {
 @MainActor @Observable final class Workspace {
     let player = Playback()
     let deviceLink = DeviceLink()
+    let updater = AppUpdater()
     var songs: [Song] = []
     var folders: [LinkedFolder] = []
     var preview: ImportPreview?

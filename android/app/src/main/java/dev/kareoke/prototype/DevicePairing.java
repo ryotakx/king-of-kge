@@ -11,6 +11,9 @@ import android.content.pm.ServiceInfo;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.nsd.NsdManager;
+import android.net.nsd.NsdServiceInfo;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -26,11 +29,17 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
@@ -44,6 +53,8 @@ import org.json.JSONObject;
 public final class DevicePairing extends Service {
     private static final String CHANNEL = "device-transfer";
     private static final String EXTRA_QR = "qr";
+    private static final String EXTRA_PIN = "pin";
+    private static final String BONJOUR_TYPE = "_kareoke-sync._tcp.";
     private static final int NOTIFICATION = 53988;
     private static final int BASE64 = Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP;
 
@@ -65,15 +76,45 @@ public final class DevicePairing extends Service {
     static void stopObservingLibrary(Runnable observer) { libraryObservers.remove(observer); }
 
     static void start(Context context, String code) {
+        String trimmed = code == null ? "" : code.trim();
+        if (!trimmed.startsWith("K2.")) {
+            startWithPin(context, trimmed);
+            return;
+        }
         try {
-            Address.read(code);
-            ContextCompat.startForegroundService(context, new Intent(context, DevicePairing.class).putExtra(EXTRA_QR, code));
+            Address.read(trimmed);
+            ContextCompat.startForegroundService(context, new Intent(context, DevicePairing.class).putExtra(EXTRA_QR, trimmed));
         } catch (Exception invalid) {
             if (active == null) {
                 setState(new State(Phase.IDLE, false,
                         LocaleUtil.localized(context).getString(R.string.device_pairing_failed_rescan)));
             }
         }
+    }
+
+    static void startWithPin(Context context, String rawInput) {
+        String trimmed = rawInput == null ? "" : rawInput.trim();
+        if (trimmed.startsWith("K2.")) {
+            start(context, trimmed);
+            return;
+        }
+        String digits = trimmed.replaceAll("[^0-9]", "");
+        boolean onlyPinChars = !trimmed.isEmpty();
+        for (int i = 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            if (!Character.isDigit(c) && !Character.isWhitespace(c) && c != '-') {
+                onlyPinChars = false;
+                break;
+            }
+        }
+        if (!onlyPinChars || digits.length() != 6) {
+            if (active == null) {
+                setState(new State(Phase.IDLE, false,
+                        LocaleUtil.localized(context).getString(R.string.device_pairing_pin_invalid)));
+            }
+            return;
+        }
+        ContextCompat.startForegroundService(context, new Intent(context, DevicePairing.class).putExtra(EXTRA_PIN, digits));
     }
 
     static void send() {
@@ -106,10 +147,19 @@ public final class DevicePairing extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         String code = intent == null ? null : intent.getStringExtra(EXTRA_QR);
-        Address address;
-        try {
-            address = Address.read(code);
-        } catch (Exception invalid) {
+        String pin = intent == null ? null : intent.getStringExtra(EXTRA_PIN);
+        Address address = null;
+        String validPin = null;
+        if (code != null) {
+            try {
+                address = Address.read(code);
+            } catch (Exception invalid) {
+                if (session == null) stopSelf(startId);
+                return START_NOT_STICKY;
+            }
+        } else if (pin != null && pin.length() == 6 && pin.chars().allMatch(Character::isDigit)) {
+            validPin = pin;
+        } else {
             if (session == null) stopSelf(startId);
             return START_NOT_STICKY;
         }
@@ -122,8 +172,9 @@ public final class DevicePairing extends Service {
         else startForeground(NOTIFICATION, notification);
         active = this;
         if (session != null) session.close();
-        session = new Session(address);
-        setState(new State(Phase.CONNECTING, false, ""));
+        session = new Session(address, validPin);
+        setState(new State(Phase.CONNECTING, false,
+                validPin != null ? lctx.getString(R.string.device_pairing_searching_mac) : ""));
         session.worker.start();
         return START_NOT_STICKY;
     }
@@ -153,7 +204,11 @@ public final class DevicePairing extends Service {
                 .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).build();
     }
 
-    record Address(List<String> hosts, int port, byte[] fingerprint, String ticket, String fingerprintID) {
+    record Address(List<String> hosts, int port, byte[] fingerprint, String ticket, String fingerprintID, boolean isPin) {
+        Address(List<String> hosts, int port, byte[] fingerprint, String ticket, String fingerprintID) {
+            this(hosts, port, fingerprint, ticket, fingerprintID, false);
+        }
+
         static Address read(String code) throws JSONException {
             if (code == null || !code.startsWith("K2.") || code.length() > 1024) {
                 throw new JSONException("Invalid QR code");
@@ -163,14 +218,52 @@ public final class DevicePairing extends Service {
             int port = value.getInt("p");
             String fingerprint = value.getString("f");
             String ticket = value.getString("t");
+            if (Base64.decode(ticket, BASE64).length != 24) {
+                throw new JSONException("Invalid QR fields");
+            }
+            List<String> rawHosts = new ArrayList<>();
+            for (int i = 0; i < hosts.length(); i++) {
+                rawHosts.add(hosts.getString(i));
+            }
             byte[] pin = Base64.decode(fingerprint, BASE64);
-            if (hosts.length() < 1 || hosts.length() > 6 || port < 1 || port > 65535
-                    || pin.length != 32 || Base64.decode(ticket, BASE64).length != 24) {
+            List<String> addresses = validateHostsAndPort(rawHosts, port, pin);
+            return new Address(addresses, port, pin, ticket, fingerprint, false);
+        }
+
+        static Address fromBonjour(String hostsCSV, String portStr, String fingerprintB64, String pin) throws JSONException {
+            if (pin == null || pin.length() != 6 || !pin.chars().allMatch(Character::isDigit)) {
+                throw new JSONException("Invalid pairing PIN");
+            }
+            if (hostsCSV == null || portStr == null || fingerprintB64 == null) {
+                throw new JSONException("Missing Bonjour fields");
+            }
+            final int port;
+            try {
+                port = Integer.parseInt(portStr.trim());
+            } catch (NumberFormatException invalid) {
+                throw new JSONException("Invalid port");
+            }
+            List<String> rawHosts = new ArrayList<>();
+            for (String item : hostsCSV.split(",")) {
+                String host = item.trim();
+                if (!host.isEmpty()) rawHosts.add(host);
+            }
+            final byte[] fp;
+            try {
+                fp = Base64.decode(fingerprintB64, BASE64);
+            } catch (IllegalArgumentException invalid) {
+                throw new JSONException("Invalid fingerprint");
+            }
+            List<String> addresses = validateHostsAndPort(rawHosts, port, fp);
+            return new Address(addresses, port, fp, pin, fingerprintB64, true);
+        }
+
+        private static List<String> validateHostsAndPort(List<String> rawHosts, int port, byte[] fp) throws JSONException {
+            if (rawHosts.isEmpty() || rawHosts.size() > 6 || port < 1 || port > 65535 || fp == null || fp.length != 32) {
                 throw new JSONException("Invalid QR fields");
             }
             List<String> addresses = new ArrayList<>();
-            for (int i = 0; i < hosts.length(); i++) {
-                String host = hosts.getString(i);
+            for (String host : rawHosts) {
                 if (!host.matches("([0-9]{1,3}\\.){3}[0-9]{1,3}")) throw new JSONException("Invalid IP");
                 for (String part : host.split("\\.")) {
                     if (Integer.parseInt(part) > 255) throw new JSONException("Invalid IP");
@@ -180,7 +273,7 @@ public final class DevicePairing extends Service {
                 }
                 addresses.add(host);
             }
-            return new Address(java.util.Collections.unmodifiableList(addresses), port, pin, ticket, fingerprint);
+            return Collections.unmodifiableList(addresses);
         }
     }
 
@@ -214,7 +307,8 @@ public final class DevicePairing extends Service {
 
     private final class Session implements Runnable, PeerSync.Listener {
         private final Thread worker = new Thread(this, "kareoke-device-transfer");
-        private final Address address;
+        private final Address qrAddress;
+        private final String pin;
         private final String client = UUID.randomUUID().toString();
         private volatile boolean closed;
         private Socket socket;
@@ -223,8 +317,13 @@ public final class DevicePairing extends Service {
         private boolean busy;
         private boolean disconnectRequested;
         private String resume;
+        private Address lockedAddress;
 
-        Session(Address address) { this.address = address; }
+        Session(Address qrAddress, String pin) {
+            this.qrAddress = qrAddress;
+            this.pin = pin;
+            this.lockedAddress = qrAddress;
+        }
 
         synchronized boolean requestPush() {
             if (!connected || requested || busy || closed || disconnectRequested) return false;
@@ -275,29 +374,66 @@ public final class DevicePairing extends Service {
 
         @Override public void run() {
             try {
-                SSLContext tls = pinnedTLS(address.fingerprint());
+                List<Address> discovered = null;
+                if (qrAddress == null && pin != null) {
+                    while (!closed && !shouldDisconnect()) {
+                        if (wifi() != null) break;
+                        publish(Phase.CONNECTING, false,
+                                LocaleUtil.localized(DevicePairing.this).getString(R.string.device_pairing_same_wifi));
+                        Thread.sleep(2_000);
+                    }
+                    if (closed || shouldDisconnect()) { end(""); return; }
+                    publish(Phase.CONNECTING, false,
+                            LocaleUtil.localized(DevicePairing.this).getString(R.string.device_pairing_searching_mac));
+                    discovered = discoverViaNsd(pin);
+                    if (closed || shouldDisconnect()) { end(""); return; }
+                    if (discovered.isEmpty()) {
+                        end(LocaleUtil.localized(DevicePairing.this).getString(R.string.device_pairing_mac_not_found));
+                        return;
+                    }
+                }
                 String preferred = null;
                 while (!closed) {
                     Network network = wifi();
+                    boolean anyRejected = false;
                     if (network != null) {
-                        List<String> hosts = new ArrayList<>(address.hosts());
-                        if (preferred != null && hosts.remove(preferred)) hosts.add(0, preferred);
-                        for (String host : hosts) {
+                        List<Address> candidates = lockedAddress != null
+                                ? Collections.singletonList(lockedAddress)
+                                : (discovered != null ? discovered : Collections.emptyList());
+                        for (Address candidate : candidates) {
                             if (closed || shouldDisconnect()) break;
-                            try { exchange(tls, network, host); }
-                            catch (Rejected rejected) {
-                                end(LocaleUtil.localized(DevicePairing.this).getString(R.string.device_pairing_ended_rescan));
-                                return;
+                            SSLContext tls = pinnedTLS(candidate.fingerprint());
+                            List<String> hosts = new ArrayList<>(candidate.hosts());
+                            if (lockedAddress != null && preferred != null && hosts.remove(preferred)) {
+                                hosts.add(0, preferred);
                             }
-                            catch (Exception interrupted) {
-                                if (closed || shouldDisconnect()) break;
-                                if (resume != null && wasConnected()) {
-                                    preferred = host;
-                                    publish(Phase.RECONNECTING, false, "");
-                                    break;
+                            boolean candidateRejected = false;
+                            for (String host : hosts) {
+                                if (closed || shouldDisconnect() || candidateRejected) break;
+                                try {
+                                    exchange(tls, network, candidate, host);
+                                    anyRejected = false;
+                                } catch (Rejected rejected) {
+                                    candidateRejected = true;
+                                    anyRejected = true;
+                                } catch (Exception interrupted) {
+                                    if (closed || shouldDisconnect()) break;
+                                    if (resume != null && wasConnected()) {
+                                        preferred = host;
+                                        publish(Phase.RECONNECTING, false, "");
+                                        break;
+                                    }
                                 }
                             }
+                            if (resume != null) break;
                         }
+                    }
+                    if (anyRejected) {
+                        int errRes = (resume == null && pin != null)
+                                ? R.string.device_pairing_pin_wrong
+                                : R.string.device_pairing_ended_rescan;
+                        end(LocaleUtil.localized(DevicePairing.this).getString(errRes));
+                        return;
                     }
                     if (shouldDisconnect()) { end(""); return; }
                     if (resume != null) publish(Phase.RECONNECTING, false, "");
@@ -314,23 +450,143 @@ public final class DevicePairing extends Service {
             }
         }
 
-        private void exchange(SSLContext tls, Network wifi, String host) throws Exception {
+        @SuppressWarnings("deprecation")
+        private List<Address> discoverViaNsd(String pinCode) throws InterruptedException {
+            NsdManager nsdManager = (NsdManager) getApplicationContext().getSystemService(Context.NSD_SERVICE);
+            if (nsdManager == null) return Collections.emptyList();
+
+            WifiManager.MulticastLock multicastLock = null;
+            try {
+                WifiManager wifiManager = getApplicationContext().getSystemService(WifiManager.class);
+                if (wifiManager != null) {
+                    multicastLock = wifiManager.createMulticastLock("kareoke-nsd");
+                    multicastLock.setReferenceCounted(false);
+                    multicastLock.acquire();
+                }
+            } catch (Throwable ignored) {}
+
+            final Object lock = new Object();
+            final Map<String, Address> found = new LinkedHashMap<>();
+            final ArrayDeque<NsdServiceInfo> resolveQueue = new ArrayDeque<>();
+            final boolean[] resolving = {false};
+            final boolean[] finished = {false};
+            final boolean[] graceScheduled = {false};
+            final CountDownLatch done = new CountDownLatch(1);
+            final Handler graceHandler = new Handler(Looper.getMainLooper());
+            final Runnable complete = () -> {
+                synchronized (lock) {
+                    if (finished[0]) return;
+                    finished[0] = true;
+                }
+                done.countDown();
+            };
+
+            final Runnable[] resolveNext = new Runnable[1];
+            resolveNext[0] = () -> {
+                final NsdServiceInfo next;
+                synchronized (lock) {
+                    if (finished[0] || resolving[0] || resolveQueue.isEmpty()) return;
+                    resolving[0] = true;
+                    next = resolveQueue.removeFirst();
+                }
+                try {
+                    nsdManager.resolveService(next, new NsdManager.ResolveListener() {
+                        @Override public void onResolveFailed(NsdServiceInfo info, int errorCode) {
+                            synchronized (lock) { resolving[0] = false; }
+                            resolveNext[0].run();
+                        }
+
+                        @Override public void onServiceResolved(NsdServiceInfo info) {
+                            try {
+                                Map<String, byte[]> attrs = info.getAttributes();
+                                byte[] fBytes = attrs.get("f");
+                                byte[] hBytes = attrs.get("h");
+                                byte[] pBytes = attrs.get("p");
+                                if (fBytes != null && hBytes != null && pBytes != null) {
+                                    String f = new String(fBytes, StandardCharsets.UTF_8);
+                                    String h = new String(hBytes, StandardCharsets.UTF_8);
+                                    String p = new String(pBytes, StandardCharsets.UTF_8);
+                                    Address addr = Address.fromBonjour(h, p, f, pinCode);
+                                    boolean scheduleGrace = false;
+                                    synchronized (lock) {
+                                        found.put(addr.fingerprintID(), addr);
+                                        if (!graceScheduled[0] && !finished[0]) {
+                                            graceScheduled[0] = true;
+                                            scheduleGrace = true;
+                                        }
+                                    }
+                                    if (scheduleGrace) {
+                                        graceHandler.postDelayed(complete, 350L);
+                                    }
+                                }
+                            } catch (Exception ignored) {
+                            } finally {
+                                synchronized (lock) { resolving[0] = false; }
+                                resolveNext[0].run();
+                            }
+                        }
+                    });
+                } catch (Exception ignored) {
+                    synchronized (lock) { resolving[0] = false; }
+                    resolveNext[0].run();
+                }
+            };
+
+            NsdManager.DiscoveryListener discoveryListener = new NsdManager.DiscoveryListener() {
+                @Override public void onDiscoveryStarted(String regType) {}
+                @Override public void onStartDiscoveryFailed(String serviceType, int errorCode) { complete.run(); }
+                @Override public void onStopDiscoveryFailed(String serviceType, int errorCode) {}
+                @Override public void onDiscoveryStopped(String serviceType) {}
+                @Override public void onServiceLost(NsdServiceInfo serviceInfo) {}
+                @Override public void onServiceFound(NsdServiceInfo serviceInfo) {
+                    synchronized (lock) {
+                        if (finished[0]) return;
+                        resolveQueue.addLast(serviceInfo);
+                    }
+                    resolveNext[0].run();
+                }
+            };
+
+            try {
+                nsdManager.discoverServices(BONJOUR_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener);
+                long deadline = System.currentTimeMillis() + 5_000L;
+                while (!closed && !shouldDisconnect()) {
+                    long remaining = deadline - System.currentTimeMillis();
+                    if (remaining <= 0) break;
+                    if (done.await(Math.min(remaining, 250L), TimeUnit.MILLISECONDS)) break;
+                }
+            } catch (Exception ignored) {
+            } finally {
+                complete.run();
+                graceHandler.removeCallbacks(complete);
+                try { nsdManager.stopServiceDiscovery(discoveryListener); } catch (Exception ignored) {}
+                if (multicastLock != null && multicastLock.isHeld()) {
+                    try { multicastLock.release(); } catch (Throwable ignored) {}
+                }
+            }
+            synchronized (lock) {
+                return new ArrayList<>(found.values());
+            }
+        }
+
+        private void exchange(SSLContext tls, Network wifi, Address candidate, String host) throws Exception {
             try (Socket transport = wifi.getSocketFactory().createSocket()) {
                 synchronized (this) {
                     if (closed) return;
                     socket = transport;
                 }
-                transport.connect(new InetSocketAddress(host, address.port()), 3_000);
+                transport.connect(new InetSocketAddress(host, candidate.port()), 3_000);
                 transport.setSoTimeout(8_000);
                 transport.setKeepAlive(true);
-                try (SSLSocket peer = (SSLSocket) tls.getSocketFactory().createSocket(transport, host, address.port(), true)) {
+                try (SSLSocket peer = (SSLSocket) tls.getSocketFactory().createSocket(transport, host, candidate.port(), true)) {
                     peer.setEnabledProtocols(java.util.Arrays.stream(peer.getSupportedProtocols())
                             .filter(value -> value.equals("TLSv1.2") || value.equals("TLSv1.3")).toArray(String[]::new));
                     peer.startHandshake();
                     var input = new DataInputStream(peer.getInputStream());
                     var output = new DataOutputStream(peer.getOutputStream());
-                    var greeting = new JSONObject().put("action", resume == null ? "pair" : "resume")
-                            .put("client", client).put("token", resume == null ? address.ticket() : resume)
+                    String action = resume == null ? (candidate.isPin() ? "pair_pin" : "pair") : "resume";
+                    var greeting = new JSONObject().put("action", action)
+                            .put("client", client).put("token", resume == null ? candidate.ticket() : resume)
                             .put("name", Build.MODEL);
                     byte[] data = greeting.toString().getBytes(StandardCharsets.UTF_8);
                     output.writeInt(data.length);
@@ -347,11 +603,12 @@ public final class DevicePairing extends Service {
                         String token = reply.getString("token");
                         if (Base64.decode(token, BASE64).length != 32) throw new IOException("Invalid resume token");
                         resume = token;
+                        lockedAddress = candidate;
                     }
                     synchronized (this) { connected = true; }
                     publish(Phase.CONNECTED, false, "");
                     peer.setSoTimeout(60_000);
-                    new PeerSync(DevicePairing.this).run(input, output, address.fingerprintID(), this);
+                    new PeerSync(DevicePairing.this).run(input, output, candidate.fingerprintID(), this);
                 }
             } finally {
                 synchronized (this) { socket = null; }

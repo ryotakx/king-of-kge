@@ -15,13 +15,16 @@
 *.apk
 *.aab
 
-# macOS 构建与 Xcode 用户配置
+# macOS / iOS 构建与 Xcode 用户配置
 /macos/.build/
 /macos/DerivedData/
+/ios/.build/
+/ios/DerivedData/
 xcuserdata/
 *.xcuserstate
 *.xcarchive/
 *.dmg
+*.ipa
 
 # 本机环境、签名和运行产物
 __pycache__/

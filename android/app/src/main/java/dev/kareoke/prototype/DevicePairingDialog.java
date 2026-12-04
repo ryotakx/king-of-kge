@@ -1,9 +1,15 @@
 package dev.kareoke.prototype;
 
+import android.content.Context;
 import android.graphics.Typeface;
+import android.text.InputFilter;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
@@ -109,7 +115,66 @@ final class DevicePairingDialog {
         discLp.topMargin = UiUtil.dp(activity, 8);
         body.addView(disconnectBtn, discLp);
 
-        // Close button
+        // Manual 6-digit PIN row (hidden until user taps toggle button)
+        LinearLayout manualRow = new LinearLayout(activity);
+        manualRow.setOrientation(LinearLayout.HORIZONTAL);
+        manualRow.setGravity(Gravity.CENTER_VERTICAL);
+        manualRow.setVisibility(View.GONE);
+        LinearLayout.LayoutParams manualLp = new LinearLayout.LayoutParams(-1, -2);
+        manualLp.topMargin = UiUtil.dp(activity, 10);
+
+        EditText pinInput = new EditText(activity);
+        pinInput.setHint(R.string.device_pairing_manual_placeholder);
+        pinInput.setHintTextColor(palette.inkMuted);
+        pinInput.setTextColor(palette.ink);
+        pinInput.setTextSize(16);
+        pinInput.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        pinInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        pinInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(10)});
+        pinInput.setSingleLine(true);
+        pinInput.setImeOptions(EditorInfo.IME_ACTION_GO);
+        pinInput.setPadding(UiUtil.dp(activity, 14), UiUtil.dp(activity, 8),
+                UiUtil.dp(activity, 14), UiUtil.dp(activity, 8));
+        pinInput.setMinHeight(UiUtil.dp(activity, 42));
+        pinInput.setBackground(UiUtil.rounded(activity, palette.surfaceVariant, 12f));
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        inputLp.setMarginEnd(UiUtil.dp(activity, 8));
+        manualRow.addView(pinInput, inputLp);
+
+        Button connectBtn = new Button(activity);
+        connectBtn.setText(R.string.device_pairing_manual_connect);
+        connectBtn.setAllCaps(false);
+        connectBtn.setTextSize(13.5f);
+        connectBtn.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        connectBtn.setStateListAnimator(null);
+        connectBtn.setMinHeight(UiUtil.dp(activity, 42));
+        connectBtn.setPadding(UiUtil.dp(activity, 16), 0, UiUtil.dp(activity, 16), 0);
+        connectBtn.setTextColor(palette.primary);
+        connectBtn.setBackground(UiUtil.rippleRounded(activity, palette.surfaceAccentTint, palette.ripple, 21f));
+        UiUtil.attachSpringPress(connectBtn);
+        Runnable submitPin = () -> DevicePairing.startWithPin(activity, pinInput.getText().toString());
+        connectBtn.setOnClickListener(v -> {
+            UiUtil.hapticConfirm(v);
+            submitPin.run();
+        });
+        pinInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
+                UiUtil.hapticConfirm(v);
+                submitPin.run();
+                return true;
+            }
+            return false;
+        });
+        manualRow.addView(connectBtn, new LinearLayout.LayoutParams(-2, -2));
+        body.addView(manualRow, manualLp);
+
+        // Bottom actions: Close + Enter 6-digit code
+        LinearLayout bottomRow = new LinearLayout(activity);
+        bottomRow.setOrientation(LinearLayout.HORIZONTAL);
+        bottomRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams bottomLp = new LinearLayout.LayoutParams(-1, -2);
+        bottomLp.topMargin = UiUtil.dp(activity, 8);
+
         Button closeBtn = new Button(activity);
         closeBtn.setText(R.string.action_close);
         closeBtn.setAllCaps(false);
@@ -120,9 +185,32 @@ final class DevicePairingDialog {
         closeBtn.setTextColor(palette.ink);
         closeBtn.setBackground(UiUtil.rippleRounded(activity, palette.surfaceVariant, palette.ripple, 22f));
         UiUtil.attachSpringPress(closeBtn);
-        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(-1, -2);
-        closeLp.topMargin = UiUtil.dp(activity, 8);
-        body.addView(closeBtn, closeLp);
+        bottomRow.addView(closeBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        Button manualToggleBtn = new Button(activity);
+        manualToggleBtn.setText(R.string.device_pairing_manual_input);
+        manualToggleBtn.setAllCaps(false);
+        manualToggleBtn.setTextSize(13);
+        manualToggleBtn.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        manualToggleBtn.setStateListAnimator(null);
+        manualToggleBtn.setMinHeight(UiUtil.dp(activity, 44));
+        manualToggleBtn.setPadding(UiUtil.dp(activity, 14), 0, UiUtil.dp(activity, 14), 0);
+        manualToggleBtn.setTextColor(palette.primary);
+        manualToggleBtn.setBackground(UiUtil.rippleRounded(activity, palette.surfaceAccentTint, palette.ripple, 22f));
+        UiUtil.attachSpringPress(manualToggleBtn);
+        LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(-2, -2);
+        toggleLp.setMarginStart(UiUtil.dp(activity, 8));
+        bottomRow.addView(manualToggleBtn, toggleLp);
+
+        manualToggleBtn.setOnClickListener(v -> {
+            UiUtil.hapticTick(v);
+            manualRow.setVisibility(View.VISIBLE);
+            manualToggleBtn.setVisibility(View.GONE);
+            pinInput.requestFocus();
+            InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(pinInput, InputMethodManager.SHOW_IMPLICIT);
+        });
+        body.addView(bottomRow, bottomLp);
 
         BottomSheetDialog sheet = BottomSheetHelper.create(activity, palette, body, 0.42f);
         closeBtn.setOnClickListener(v -> sheet.dismiss());
@@ -176,6 +264,17 @@ final class DevicePairingDialog {
             disconnectBtn.setVisibility(idle ? View.GONE : View.VISIBLE);
             disconnectBtn.setEnabled(!state.busy());
             disconnectBtn.setAlpha(state.busy() ? 0.55f : 1.0f);
+
+            if (connected) {
+                manualRow.setVisibility(View.GONE);
+                pinInput.setText("");
+            } else if (!idle) {
+                manualRow.setVisibility(View.GONE);
+            }
+            manualToggleBtn.setVisibility(idle && manualRow.getVisibility() != View.VISIBLE ? View.VISIBLE : View.GONE);
+            boolean canConnect = !state.busy() && !connecting;
+            connectBtn.setEnabled(canConnect);
+            connectBtn.setAlpha(canConnect ? 1.0f : 0.55f);
         };
 
         sheet.setOnDismissListener(d -> DevicePairing.removeObserver(observer));

@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "K歌之王";
+"NSCameraUsageDescription" = "用于扫描 Mac 端「设备互传」二维码以配对并同步曲库。";
+"NSLocalNetworkUsageDescription" = "用于在同一 Wi-Fi 下连接 Mac 设备互传或开启本地浏览器传歌服务。";

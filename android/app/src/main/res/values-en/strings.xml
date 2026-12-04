@@ -197,9 +197,12 @@
     <string name="transfer_done_close">Done and stop service</string>
 
     <string name="device_pairing_title">Device transfer</string>
-    <string name="device_pairing_card_sub_idle">Scan QR code to connect &amp; sync with your Mac on the same Wi-Fi</string>
+    <string name="device_pairing_card_sub_idle">Scan QR or enter 6-digit code to sync with your Mac on Wi-Fi</string>
     <string name="device_pairing_scan">Scan QR code</string>
     <string name="device_pairing_scan_hint">Scan the QR code on your Mac</string>
+    <string name="device_pairing_manual_input">Enter 6-digit code</string>
+    <string name="device_pairing_manual_placeholder">6-digit code from Mac</string>
+    <string name="device_pairing_manual_connect">Connect</string>
     <string name="device_pairing_status_idle">Connect to Mac</string>
     <string name="device_pairing_status_connecting">Connecting to Mac…</string>
     <string name="device_pairing_status_connected">Connected to Mac</string>
@@ -208,7 +211,7 @@
     <string name="device_pairing_badge_connecting">Connecting</string>
     <string name="device_pairing_badge_connected">Connected</string>
     <string name="device_pairing_badge_reconnecting">Reconnecting</string>
-    <string name="device_pairing_desc_idle">Open Device transfer on Mac and scan the QR code on its screen.</string>
+    <string name="device_pairing_desc_idle">Open Device transfer on Mac, then scan the QR code or enter its 6-digit code.</string>
     <string name="device_pairing_desc_connected">The connection stays open in the library or background. Either device can send the entire library.</string>
     <string name="device_pairing_desc_reconnecting">The connection resumes when both devices are on the same Wi-Fi.</string>
     <string name="device_pairing_send_all">Send entire library to Mac</string>
@@ -224,8 +227,12 @@
     <string name="device_pairing_failed_rescan">Couldn\'t connect. Scan the QR code on your Mac again.</string>
     <string name="device_pairing_same_wifi">Connect your phone and Mac to the same Wi-Fi network.</string>
     <string name="device_pairing_cam_permission">Allow camera access to scan the QR code on your Mac.</string>
-    <string name="device_pairing_no_camera">No rear camera was found.</string>
+    <string name="device_pairing_no_camera">No rear camera was found. You can enter the 6-digit code shown on your Mac.</string>
     <string name="device_pairing_cam_unavailable">Camera is unavailable. Open the scanner again.</string>
+    <string name="device_pairing_searching_mac">Searching for Mac on LAN…</string>
+    <string name="device_pairing_mac_not_found">No Mac with Device Transfer open found on this network. Make sure both are on the same Wi-Fi.</string>
+    <string name="device_pairing_pin_invalid">Please enter the 6-digit numeric code shown on your Mac.</string>
+    <string name="device_pairing_pin_wrong">Incorrect or expired pairing code. Check the 6 digits on your Mac.</string>
 
     <string name="notify_play">Play</string>
     <string name="notify_pause">Pause</string>
@@ -328,4 +335,34 @@
     <string name="server_result_topbar">Browser Import</string>
     <string name="server_result_heading">Import Results</string>
     <string name="server_continue_import">Import More</string>
+
+    <string name="settings_update">Check for updates</string>
+    <string name="settings_update_sub">Current version v%1$s · Tap to check GitHub</string>
+    <string name="update_title">Software Update</string>
+    <string name="update_badge_checking">Checking</string>
+    <string name="update_badge_latest">Up to date</string>
+    <string name="update_badge_available">Available</string>
+    <string name="update_badge_downloading">Downloading</string>
+    <string name="update_badge_ready">Ready</string>
+    <string name="update_badge_failed">Failed</string>
+    <string name="update_checking">Checking latest GitHub release…</string>
+    <string name="update_current_version">Current version v%1$s</string>
+    <string name="update_current_and_size">Current v%1$s · Package %2$s</string>
+    <string name="update_up_to_date">You\'re up to date (v%1$s)</string>
+    <string name="update_up_to_date_desc">When a new release is available, you can download and install it directly here.</string>
+    <string name="update_new_version_found">New version v%1$s available</string>
+    <string name="update_downloading">Downloading v%1$s…</string>
+    <string name="update_verifying">Verifying package integrity…</string>
+    <string name="update_ready_title">Installer ready</string>
+    <string name="update_ready_desc">Tap Install Now to upgrade over the existing app while keeping your library.</string>
+    <string name="update_download_install">Download &amp; Install</string>
+    <string name="update_install_now">Install Now</string>
+    <string name="update_open_github">Open GitHub Release</string>
+    <string name="update_check_again">Check Again</string>
+    <string name="update_check_failed">Could not check for updates</string>
+    <string name="update_download_failed">Download or verification failed</string>
+    <string name="update_allow_unknown_sources">Allow installing apps from this source in Settings, then return and tap Install Now.</string>
+    <string name="update_err_http">GitHub request failed (HTTP %1$d)</string>
+    <string name="update_err_network">Could not reach GitHub. Check your connection and try again.</string>
+    <string name="update_err_checksum">Package SHA-256 verification failed. The downloaded file was removed.</string>
 </resources>

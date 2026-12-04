@@ -36,6 +36,7 @@ public final class SettingsViewController {
         void onNightModeSelected(ThemePalette.NightMode mode);
         void onAutoAccompanimentChanged(boolean enabled);
         void onDevicePairing();
+        void onCheckUpdates();
     }
 
     private final Context context;
@@ -84,10 +85,13 @@ public final class SettingsViewController {
     private final TextView valueAccomp;
     private final TextView valueCache;
 
-    // Language card (bottom) & minimal version footer
+    // Language card (bottom), update card & minimal version footer
     private final LinearLayout languageCard;
     private final TextView languageHeading;
     private final SegmentedPillView languageSegmented;
+    private final LinearLayout updateCard;
+    private final TextView updateLabel;
+    private final TextView updateSub;
     private final TextView versionView;
 
     private ThemePalette palette;
@@ -340,6 +344,27 @@ public final class SettingsViewController {
         languageCard.addView(languageSegmented, new LinearLayout.LayoutParams(-1, UiUtil.dp(context, 40)));
         container.addView(languageCard, cardLayoutParams());
 
+        // 6. Manual software update card
+        updateCard = createCard();
+        updateLabel = new TextView(context);
+        updateLabel.setText(R.string.settings_update);
+        updateLabel.setTextSize(17);
+        updateLabel.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        updateCard.addView(updateLabel);
+
+        updateSub = new TextView(context);
+        updateSub.setText(context.getString(R.string.settings_update_sub, BuildConfig.VERSION_NAME));
+        updateSub.setTextSize(13);
+        updateSub.setPadding(0, UiUtil.dp(context, 4), 0, 0);
+        updateCard.addView(updateSub);
+        updateCard.setOnClickListener(v -> {
+            UiUtil.hapticTick(v);
+            listener.onCheckUpdates();
+        });
+        UiUtil.attachSpringPress(updateCard);
+        updateCard.setFocusable(true);
+        container.addView(updateCard, cardLayoutParams());
+
         versionView = new TextView(context);
         versionView.setText(context.getString(R.string.app_version_label,
                 context.getString(R.string.app_display_name), BuildConfig.VERSION_NAME));
@@ -439,6 +464,11 @@ public final class SettingsViewController {
         styleCard(languageCard);
         languageHeading.setTextColor(palette.ink);
         languageSegmented.applyTheme(palette);
+
+        updateCard.setBackground(UiUtil.rippleStroke(
+                context, palette.surface, palette.outlineSubtle, 1f, palette.ripple, 22f));
+        updateLabel.setTextColor(palette.ink);
+        updateSub.setTextColor(palette.inkSecondary);
 
         versionView.setTextColor(palette.inkMuted);
     }

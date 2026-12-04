@@ -9,9 +9,10 @@ model_url=https://huggingface.co/StemSplitio/htdemucs-onnx/resolve/d54ed9eb60e25
 
 usage() {
     cat <<'EOF'
-Usage: ./deploy.sh prepare | macos [--open] | android [--install]
+Usage: ./deploy.sh prepare | macos [--open] | ios [--simulator] [--open] | android [--install]
   prepare   Fetch pinned native dependencies and the verified HT Demucs model.
   macos     Build the Apple silicon macOS app. --open also launches it.
+  ios       Build an unsigned arm64 .ipa for Sideloadly. --simulator builds for iOS Simulator; --open launches it.
   android   Build the Android debug APK. --install also installs it with adb.
 EOF
 }
@@ -140,6 +141,11 @@ case ${1:---help} in
         if [[ ${2:-} == --open ]]; then
             open "$root/macos/.build/Build/Products/${KAREOKE_CONFIGURATION:-Debug}/K歌之王.app"
         fi
+        ;;
+    ios)
+        [[ $(uname -s) == Darwin ]] || fail 'The iOS build requires macOS and Xcode.'
+        shift
+        "$root/ios/build.sh" "$@"
         ;;
     android)
         [[ $# == 1 || ( $# == 2 && $2 == --install ) ]] || fail 'Usage: ./deploy.sh android [--install]'

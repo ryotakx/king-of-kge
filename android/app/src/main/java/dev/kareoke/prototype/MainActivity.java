@@ -306,6 +306,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                     }
 
                     @Override public void onDevicePairing() { showDevicePairing(); }
+
+                    @Override public void onCheckUpdates() { UpdateDialog.show(MainActivity.this, palette); }
                 });
         settingsView.getView().setVisibility(View.GONE);
         tabHost.addView(settingsView.getView(), new FrameLayout.LayoutParams(-1, -1));

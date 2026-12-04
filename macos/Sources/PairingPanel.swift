@@ -1,3 +1,4 @@
+import AppKit
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
@@ -5,6 +6,7 @@ struct PairingPanel: View {
     let workspace: Workspace
     let palette: Palette
     @Environment(\.dismiss) private var dismiss
+    @State private var copiedPin = false
 
     private var link: DeviceLink { workspace.deviceLink }
 
@@ -61,7 +63,37 @@ struct PairingPanel: View {
                             }
                             .frame(maxWidth: .infinity)
                             .accessibilityLabel(L("pairing.qr.a11y"))
-                    } else if link.message == "正在准备二维码…" {
+
+                        if let pin = link.pin {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(L("pairing.pin.label"))
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(palette.secondary)
+                                    Text("\(pin.prefix(3)) \(pin.dropFirst(3))")
+                                        .font(.system(size: 22, weight: .bold, design: .monospaced))
+                                        .tracking(2)
+                                        .foregroundStyle(palette.ink)
+                                        .monospacedDigit()
+                                        .textSelection(.enabled)
+                                }
+                                Spacer()
+                                Button(L(copiedPin ? "pairing.pin.copied" : "pairing.pin.copy")) {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(pin, forType: .string)
+                                    copiedPin = true
+                                    Task {
+                                        try? await Task.sleep(for: .seconds(1.5))
+                                        copiedPin = false
+                                    }
+                                }
+                                .buttonStyle(TonalCapsuleButtonStyle(palette: palette, variant: .tint, height: 32, horizontalPadding: 14, fontSize: 12.5))
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(palette.surfaceVariant.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                    } else if link.preparing {
                         ProgressView()
                             .frame(maxWidth: .infinity, minHeight: 160)
                     } else {

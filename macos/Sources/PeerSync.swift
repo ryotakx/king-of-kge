@@ -16,9 +16,9 @@ enum PeerAssetKind: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .audio: "原曲"
-        case .lyrics: "歌词"
-        case .accompaniment: "伴奏"
+        case .audio: LBG("peersync.kind.audio")
+        case .lyrics: LBG("peersync.kind.lyrics")
+        case .accompaniment: LBG("peersync.kind.accompaniment")
         }
     }
 }
@@ -160,19 +160,19 @@ enum PeerSync {
         case "offered":
             if let count = reply.count, (0...10_000).contains(count) { return .offered(count) }
             fallthrough
-        default: throw LibraryError("手机返回的传输状态无效。")
+        default: throw LibraryError(LBG("peersync.err.invalid_status"))
         }
     }
 
     static func endLink(_ connection: PeerConnection) async throws {
         let receipt: PushStatus = try await request(["op": "end-link"], on: connection)
-        guard receipt.status == "ok" else { throw LibraryError("手机没有确认断开连接。") }
+        guard receipt.status == "ok" else { throw LibraryError(LBG("peersync.err.disconnect_unconfirmed")) }
     }
 
     static func sendPush(on connection: PeerConnection, device: String, library: TrackLibrary,
                          progress: @Sendable (PeerTransferProgress) -> Void) async throws -> PeerTransferResult {
         let begun: PushStatus = try await request(["op": "begin-send"], on: connection)
-        guard begun.status == "ok" else { throw LibraryError("手机无法开始接收曲库。") }
+        guard begun.status == "ok" else { throw LibraryError(LBG("peersync.err.cannot_begin_send")) }
         let snapshot = try await manifest(connection)
         let preview = await library.peerPreview(snapshot.tracks, remoteDeleted: [], direction: .send)
         let entries = preview.differences.filter(\.transferable)
@@ -185,14 +185,14 @@ enum PeerSync {
         let finished: PushStatus = try await request(["op": "end-send", "received": result.sent,
                                                      "skipped": result.skippedTracks, "failed": result.warnings.count],
                                                     on: connection)
-        guard finished.status == "ok" else { throw LibraryError("手机没有确认接收结果。") }
+        guard finished.status == "ok" else { throw LibraryError(LBG("peersync.err.receive_unconfirmed")) }
         return result
     }
 
     static func receivePush(on connection: PeerConnection, count: Int, device: String, library: TrackLibrary,
                             progress: @Sendable (PeerTransferProgress) -> Void) async throws -> PeerPushReceipt {
         let snapshot = try await manifest(connection)
-        guard snapshot.tracks.count <= count else { throw LibraryError("手机发送的曲目清单无效。") }
+        guard snapshot.tracks.count <= count else { throw LibraryError(LBG("peersync.err.invalid_manifest")) }
         let preview = await library.peerPreview(snapshot.tracks, remoteDeleted: [], direction: .receive)
         let entries = preview.differences.filter(\.transferable)
         let result = try await transfer(entries, snapshot: snapshot, on: connection, device: device,
@@ -202,11 +202,11 @@ enum PeerSync {
         var warnings = result.warnings + preview.differences.flatMap { entry in
             entry.warnings.map { "\(entry.track.title) · \($0)" }
         }
-        if unavailable > 0 { warnings.append("手机的 \(unavailable) 首歌曲已不可用。") }
+        if unavailable > 0 { warnings.append(LBG("peersync.warn.unavailable_songs", unavailable)) }
         let reply: PushStatus = try await request(["op": "push-finished", "received": result.completed,
                                                    "skipped": skipped, "failed": result.warnings.count + unavailable],
                                                   on: connection)
-        guard reply.status == "ok" else { throw LibraryError("手机没有确认接收回执。") }
+        guard reply.status == "ok" else { throw LibraryError(LBG("peersync.err.receipt_unconfirmed")) }
         return PeerPushReceipt(received: result.completed, skipped: skipped, warnings: warnings)
     }
 
@@ -222,7 +222,7 @@ enum PeerSync {
             for kind in entry.received {
                 guard let update = fresh[entry.id], update.audio == entry.track.audio,
                       let asset = entry.track.asset(kind), update.asset(kind) == asset else {
-                    result.warnings.append("\(entry.track.title) · \(kind.title)已变化，请再次发送。")
+                    result.warnings.append(LBG("peersync.warn.asset_changed", entry.track.title, kind.title))
                     continue
                 }
 
@@ -256,7 +256,7 @@ enum PeerSync {
                     ))
                 }
                 guard available else {
-                    result.warnings.append("\(update.title) · \(kind.title) · 手机文件已变化，请再次发送。")
+                    result.warnings.append(LBG("peersync.warn.phone_file_changed", update.title, kind.title))
                     continue
                 }
 
@@ -318,13 +318,13 @@ enum PeerSync {
                       validSHA256(key) || (key.hasPrefix("flac:") && validSHA256(String(key.dropFirst(5))))
                   }),
                   items.allSatisfy({ $0.valid && keys.insert($0.key).inserted }) else {
-                throw LibraryError("手机返回的曲库清单无效。")
+                throw LibraryError(LBG("peersync.err.invalid_manifest"))
             }
             snapshot.tracks += items
             snapshot.excluded.formUnion(excluded)
             guard let next = page.next else { break }
             guard next == cursor + max(items.count, excluded.count), next > cursor, next <= 10_000 else {
-                throw LibraryError("手机清单分页无效。")
+                throw LibraryError(LBG("peersync.err.invalid_manifest_page"))
             }
             cursor = next
         }
@@ -335,7 +335,7 @@ enum PeerSync {
                               asset: PeerAsset, at file: URL, progress: (UInt64) -> Void) async throws -> Bool {
         let manager = FileManager.default
         if !manager.fileExists(atPath: file.path) && !manager.createFile(atPath: file.path, contents: nil) {
-            throw LibraryError("无法建立本地同步暂存文件。")
+            throw LibraryError(LBG("peersync.err.stage_create_failed"))
         }
         let handle = try FileHandle(forWritingTo: file)
         defer { try? handle.close() }
@@ -350,7 +350,7 @@ enum PeerSync {
             on: connection)
         if response.status == "asset-changed" { return false }
         guard response.status == "ready", response.offset == offset, response.bytes == asset.bytes else {
-            throw LibraryError("手机文件已变化，请再次发送。")
+            throw LibraryError(LBG("peersync.reject.asset_changed"))
         }
         progress(offset)
         while offset < asset.bytes {
@@ -366,7 +366,7 @@ enum PeerSync {
     private static func upload(_ connection: PeerConnection, track: PeerTrack, kind: PeerAssetKind,
                                content: PeerContent,
                                progress: (UInt64, UInt64) -> Void) async throws -> String? {
-        guard let asset = track.asset(kind) else { return "Mac 文件不存在。" }
+        guard let asset = track.asset(kind) else { return LBG("peersync.err.mac_file_missing") }
         let file: FileHandle?
         let text: Data
         switch content {
@@ -391,7 +391,7 @@ enum PeerSync {
             let count = min(65536, Int(asset.bytes - cursor))
             let bytes = try file?.read(upToCount: count) ?? (file == nil
                 ? Data(text[Int(cursor)..<(Int(cursor) + count)]) : Data())
-            guard bytes.count == count else { throw LibraryError("Mac 文件在发送期间发生变化。") }
+            guard bytes.count == count else { throw LibraryError(LBG("peersync.err.mac_file_changed")) }
             try await connection.send(PeerFraming.frame(bytes, type: 2))
             cursor += UInt64(count)
             progress(cursor, asset.bytes)
@@ -403,13 +403,13 @@ enum PeerSync {
 
     private static func uploadFailure(_ status: String) -> String {
         switch status {
-        case "no-space": "手机存储或同步暂存空间不足。"
-        case "deleted": "已在手机移除。"
-        case "checksum": "手机收到的文件校验失败。"
-        case "asset-changed": "手机文件已变化，请再次发送。"
-        case "audio-missing": "手机缺少对应原曲。"
-        case "commit-rejected": "手机未能入库，文件可能损坏或已有不同版本。"
-        default: "手机拒绝了此文件。"
+        case "no-space": LBG("peersync.reject.no_space")
+        case "deleted": LBG("peersync.reject.deleted")
+        case "checksum": LBG("peersync.reject.checksum")
+        case "asset-changed": LBG("peersync.reject.asset_changed")
+        case "audio-missing": LBG("peersync.reject.audio_missing")
+        case "commit-rejected": LBG("peersync.reject.commit_rejected")
+        default: LBG("peersync.reject.default")
         }
     }
 
@@ -422,7 +422,7 @@ enum PeerSync {
     private static func readFrame(_ connection: PeerConnection, type: UInt8, limit: Int, timeout: Double = 15) async throws -> Data {
         let header = try await connection.read(5, timeout: timeout)
         let count = PeerFraming.length(header.dropFirst())
-        guard header.first == type, count > 0, count <= limit else { throw LibraryError("手机返回的数据块无效。") }
+        guard header.first == type, count > 0, count <= limit else { throw LibraryError(LBG("peersync.err.invalid_chunk")) }
         return try await connection.read(count)
     }
 }

@@ -74,7 +74,7 @@ final class PeerConnection: @unchecked Sendable {
             self.connection.receive(minimumIncompleteLength: count, maximumLength: count) { data, _, _, error in
                 if let error { self.stop(error) }
                 else if let data, data.count == count { self.finish(id, .success(data)) }
-                else { self.stop(LibraryError("手机关闭了连接，数据尚未传完。")) }
+                else { self.stop(LibraryError(LBG("pairing.err.peer_closed"))) }
             }
         }
     }
@@ -87,7 +87,7 @@ final class PeerConnection: @unchecked Sendable {
                 self.queue.async { [self] in
                     if let error = self.terminal { result.resume(throwing: error); return }
                     guard self.pending == nil else {
-                        result.resume(throwing: LibraryError("同步连接已有正在进行的操作。"))
+                        result.resume(throwing: LibraryError(LBG("pairing.err.busy")))
                         return
                     }
                     let id = UUID()
@@ -95,7 +95,7 @@ final class PeerConnection: @unchecked Sendable {
                     action(id)
                     self.queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
                         guard let self, self.pending?.id == id else { return }
-                        self.stop(LibraryError("等待手机响应超时，请检查 Wi-Fi。"))
+                        self.stop(LibraryError(LBG("pairing.err.timeout")))
                     }
                 }
             }
@@ -125,7 +125,7 @@ private struct PairingIdentity {
     let fingerprint: String
 
     init() throws {
-        let failure = LibraryError("无法准备设备互传的加密连接。")
+        let failure = LibraryError(LBG("pairing.err.tls_setup"))
         let attributes = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
                           kSecAttrKeySizeInBits: 256] as CFDictionary
         guard let key = SecKeyCreateRandomKey(attributes, nil),
@@ -177,7 +177,7 @@ private func secureRandom(_ size: Int) throws -> Data {
     let status = bytes.withUnsafeMutableBytes { raw in
         SecRandomCopyBytes(kSecRandomDefault, size, raw.baseAddress!)
     }
-    guard status == errSecSuccess else { throw LibraryError("无法生成设备配对凭据。") }
+    guard status == errSecSuccess else { throw LibraryError(LBG("pairing.err.credential")) }
     return bytes
 }
 
@@ -217,11 +217,14 @@ private func lanAddresses() -> [String] {
         let name: String
         let resume: Data
         var initialTicket: Data?
+        var initialPin: String?
     }
 
     private(set) var code: String?
+    private(set) var pin: String?
     private(set) var phone: String?
     private(set) var connected = false
+    private(set) var preparing = false
     private(set) var busy = false
     private(set) var message = ""
     private(set) var progress: PeerTransferProgress?
@@ -233,6 +236,7 @@ private func lanAddresses() -> [String] {
     @ObservationIgnored private var authorization: Authorization?
     @ObservationIgnored private var ticket: Data?
     @ObservationIgnored private var expiry: Date?
+    @ObservationIgnored private var pinFailures = 0
     @ObservationIgnored private var refreshQR: Task<Void, Never>?
     @ObservationIgnored private var pending = 0
     @ObservationIgnored private var panelVisible = false
@@ -257,7 +261,11 @@ private func lanAddresses() -> [String] {
         refreshQR?.cancel()
         refreshQR = nil
         code = nil
+        pin = nil
+        pinFailures = 0
+        preparing = false
         ticket = nil
+        listener?.service = nil
         if authorization == nil { stopListener() }
     }
 
@@ -265,14 +273,14 @@ private func lanAddresses() -> [String] {
         guard connected, !busy, !sendRequested else { return }
         sendRequested = true
         busy = true
-        message = "准备发送曲库…"
+        message = L("pairing.status.preparing_send")
     }
 
     func disconnect() {
         if connected, !busy {
             disconnectRequested = true
             busy = true
-            message = "正在断开连接…"
+            message = L("pairing.status.disconnecting")
         } else {
             resetLink()
         }
@@ -284,6 +292,7 @@ private func lanAddresses() -> [String] {
         connection?.close()
         connection = nil
         connected = false
+        preparing = false
         busy = false
         progress = nil
         sendRequested = false
@@ -329,7 +338,7 @@ private func lanAddresses() -> [String] {
                         if let port = listener?.port?.rawValue { self.makeQR(port) }
                     case .waiting, .failed:
                         self.stopListener()
-                        self.message = "无法开启局域网连接。请检查 Wi-Fi 和 Mac 的局域网权限。"
+                        self.message = L("pairing.err.lan_unavailable")
                     default: break
                     }
                 }
@@ -339,7 +348,7 @@ private func lanAddresses() -> [String] {
                 Task { @MainActor in
                     guard let self, self.generation == generation,
                           self.pending < 4, self.connection == nil,
-                          self.ticket != nil || self.authorization != nil else {
+                          self.ticket != nil || self.pin != nil || self.authorization != nil else {
                         raw.cancel()
                         return
                     }
@@ -347,37 +356,51 @@ private func lanAddresses() -> [String] {
                     await self.accept(PeerConnection(raw, queue: queue), generation: generation)
                 }
             }
-            message = "正在准备二维码…"
+            preparing = true
+            message = L("pairing.status.preparing_qr")
             listener.start(queue: queue)
         } catch {
+            preparing = false
             message = error.localizedDescription
         }
     }
 
     private func stopListener() {
         generation = UUID()
+        listener?.service = nil
         listener?.cancel()
         listener = nil
         refreshQR?.cancel()
         refreshQR = nil
         code = nil
+        pin = nil
+        pinFailures = 0
+        preparing = false
         ticket = nil
     }
 
     private func makeQR(_ port: UInt16) {
         guard panelVisible, authorization == nil, let identity else { return }
         refreshQR?.cancel()
+        preparing = false
         let addresses = Array(lanAddresses().prefix(6))
         guard !addresses.isEmpty else {
-            message = "请先连接 Wi-Fi，再重新打开设备互传。"
+            message = L("pairing.err.wifi_required")
             return
         }
         do {
             let nonce = try secureRandom(24)
             let value = QR(h: addresses, p: port, f: identity.fingerprint, t: nonce.pairingBase64)
             code = "K2." + (try JSONEncoder().encode(value)).pairingBase64
+            pin = String(format: "%06d", Int.random(in: 0..<1_000_000))
+            pinFailures = 0
             ticket = nonce
             expiry = Date().addingTimeInterval(5 * 60)
+            var txt = NWTXTRecord()
+            txt["f"] = identity.fingerprint
+            txt["h"] = addresses.joined(separator: ",")
+            txt["p"] = String(port)
+            listener?.service = NWListener.Service(type: "_kareoke-sync._tcp", txtRecord: txt)
             message = ""
             refreshQR = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(5 * 60))
@@ -404,18 +427,36 @@ private func lanAddresses() -> [String] {
             let length = PeerFraming.length(try await peer.read(4, timeout: 5))
             guard (1...4096).contains(length) else { return }
             let hello = try JSONDecoder().decode(Hello.self, from: await peer.read(length, timeout: 5))
-            guard self.generation == generation, connection == nil, let supplied = Data(pairingBase64: hello.token) else { return }
+            guard self.generation == generation, connection == nil else { return }
+            let suppliedDigits = hello.token.filter(\.isNumber)
+            let suppliedData = Data(pairingBase64: hello.token)
             if let authorization, authorization.client == hello.client,
-               (hello.action == "resume" && matches(authorization.resume, supplied) ||
-                hello.action == "pair" && authorization.initialTicket.map({ matches($0, supplied) }) == true) {
+               ((hello.action == "resume" && suppliedData.map({ matches(authorization.resume, $0) }) == true) ||
+                (hello.action == "pair" && authorization.initialTicket.flatMap({ t in suppliedData.map { matches(t, $0) } }) == true) ||
+                (hello.action == "pair_pin" && authorization.initialPin.map({ suppliedDigits.count == 6 && matches(Data($0.utf8), Data(suppliedDigits.utf8)) }) == true)) {
                 accepted = authorization
-                first = hello.action == "pair"
+                first = hello.action != "resume"
             } else if authorization == nil, hello.action == "pair", let ticket,
-                      let expiry, expiry > Date(), matches(ticket, supplied) {
+                      let expiry, expiry > Date(), let supplied = suppliedData, matches(ticket, supplied) {
                 let name = String((hello.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
-                accepted = Authorization(client: hello.client, name: name.isEmpty ? "Android" : name,
-                                         resume: try secureRandom(32), initialTicket: ticket)
+                accepted = Authorization(client: hello.client, name: name.isEmpty ? L("pairing.device.phone") : name,
+                                         resume: try secureRandom(32), initialTicket: ticket, initialPin: nil)
                 first = true
+            } else if authorization == nil, hello.action == "pair_pin", let activePin = self.pin,
+                      let expiry, expiry > Date() {
+                if suppliedDigits.count == 6, matches(Data(activePin.utf8), Data(suppliedDigits.utf8)) {
+                    let name = String((hello.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
+                    accepted = Authorization(client: hello.client, name: name.isEmpty ? "iPhone" : name,
+                                             resume: try secureRandom(32), initialTicket: nil, initialPin: activePin)
+                    first = true
+                } else {
+                    pinFailures += 1
+                    if pinFailures >= 5, let port = listener?.port?.rawValue {
+                        makeQR(port)
+                    }
+                    try await reply("rejected", token: nil, on: peer)
+                    return
+                }
             } else {
                 try await reply("rejected", token: nil, on: peer)
                 return
@@ -427,6 +468,9 @@ private func lanAddresses() -> [String] {
             authorization = accepted
             ticket = nil
             code = nil
+            pin = nil
+            pinFailures = 0
+            listener?.service = nil
             refreshQR?.cancel()
             refreshQR = nil
             phone = accepted.name
@@ -446,7 +490,7 @@ private func lanAddresses() -> [String] {
                 if disconnectRequested {
                     resetLink()
                 } else {
-                    if busy { message = "互传中断。恢复连接后可再次发送全库。" }
+                    if busy { message = L("pairing.status.interrupted") }
                     busy = false
                     progress = nil
                     sendRequested = false
@@ -463,33 +507,34 @@ private func lanAddresses() -> [String] {
                 let pulse = try await PeerSync.poll(peer)
                 guard connection === peer else { return }
                 authorization?.initialTicket = nil
+                authorization?.initialPin = nil
                 if disconnectRequested, case .idle = pulse { continue }
                 switch pulse {
                 case .closed: resetLink(); return
                 case .offered(let count):
-                    guard let library else { throw LibraryError("Mac 曲库暂时不可用。") }
+                    guard let library else { throw LibraryError(L("pairing.err.library_unavailable")) }
                     busy = true
                     warnings = []
-                    message = "正在接收手机曲库…"
+                    message = L("pairing.status.receiving")
                     let receipt = try await PeerSync.receivePush(on: peer, count: count, device: device, library: library,
                                                                  progress: reportProgress(for: peer))
                     guard connection === peer else { return }
                     warnings = receipt.warnings
-                    message = "已接收 \(receipt.received) 项 · 跳过 \(receipt.skipped) 首。"
+                    message = L("pairing.summary.received", receipt.received, receipt.skipped)
                     progress = nil
                     busy = sendRequested
                     await refreshLibrary?()
                 case .idle:
                     if sendRequested {
                         sendRequested = false
-                        guard let library else { throw LibraryError("Mac 曲库暂时不可用。") }
+                        guard let library else { throw LibraryError(L("pairing.err.library_unavailable")) }
                         warnings = []
-                        message = "正在发送曲库…"
+                        message = L("pairing.status.sending")
                         let result = try await PeerSync.sendPush(on: peer, device: device, library: library,
                                                                 progress: reportProgress(for: peer))
                         guard connection === peer else { return }
                         warnings = result.warnings
-                        message = "已发送 \(result.sent) 项 · 跳过 \(result.skippedTracks) 首。"
+                        message = L("pairing.summary.sent", result.sent, result.skippedTracks)
                         progress = nil
                         busy = false
                     } else {

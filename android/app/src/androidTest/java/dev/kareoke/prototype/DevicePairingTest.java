@@ -43,6 +43,43 @@ public class DevicePairingTest {
         assertThrows(org.json.JSONException.class, () -> DevicePairing.Address.read("K1.old"));
     }
 
+    @Test public void bonjourAddressParsesValidPinAndRejectsInvalidInputs() throws Exception {
+        String fp = Base64.encodeToString(new byte[32], BASE64);
+        DevicePairing.Address parsed = DevicePairing.Address.fromBonjour(
+                "192.168.1.10, 10.0.0.5", "55123", fp, "042918");
+        assertEquals(2, parsed.hosts().size());
+        assertEquals("192.168.1.10", parsed.hosts().get(0));
+        assertEquals(55123, parsed.port());
+        assertEquals("042918", parsed.ticket());
+        assertTrue(parsed.isPin());
+
+        assertThrows(org.json.JSONException.class, () -> DevicePairing.Address.fromBonjour(
+                "192.168.1.10", "55123", fp, "12345"));
+        assertThrows(org.json.JSONException.class, () -> DevicePairing.Address.fromBonjour(
+                "127.0.0.1", "55123", fp, "042918"));
+    }
+
+    @Test public void appUpdaterParsesGitHubReleaseJson() throws Exception {
+        String json = new JSONObject()
+                .put("tag_name", "v1.4.0")
+                .put("html_url", "https://github.com/ryotakx/king-of-kge/releases/tag/v1.4.0")
+                .put("body", "Notes")
+                .put("assets", new JSONArray()
+                        .put(new JSONObject().put("name", "KingOfKge-1.4.0-macos-arm64.dmg").put("size", 1000)
+                                .put("browser_download_url", "https://example.com/mac.dmg"))
+                        .put(new JSONObject().put("name", "KingOfKge-1.4.0-android.apk").put("size", 2000)
+                                .put("browser_download_url", "https://example.com/app.apk"))
+                        .put(new JSONObject().put("name", "SHA256SUMS.txt").put("size", 100)
+                                .put("browser_download_url", "https://example.com/SHA256SUMS.txt")))
+                .toString();
+        AppUpdater.ReleaseInfo info = AppUpdater.parseReleaseJson(json);
+        assertEquals("1.4.0", info.version());
+        assertEquals("KingOfKge-1.4.0-android.apk", info.assetName());
+        assertEquals("https://example.com/app.apk", info.assetUrl());
+        assertEquals(2000L, info.assetSize());
+        assertNotNull(info.sha256Url());
+    }
+
     @Test public void macPairingStaysConnectedWithBothTransferWindowsClosed() throws Exception {
         var args = InstrumentationRegistry.getArguments();
         Assume.assumeTrue("true".equals(args.getString("deviceLinkLan")));

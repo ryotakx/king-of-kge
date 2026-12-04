@@ -1,0 +1,307 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		/* Native C/C++ Sources */
+		100000010000000000000001 /* AudioBridge.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Native/AudioBridge.h"; sourceTree = SOURCE_ROOT; };
+		100000010000000000000002 /* AudioBridge.cpp */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = "Native/AudioBridge.cpp"; sourceTree = SOURCE_ROOT; };
+		100000010000000000000003 /* engine.hpp */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = "../shared/audio/engine.hpp"; sourceTree = SOURCE_ROOT; };
+		100000010000000000000004 /* vocal_separation.cpp */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = "../android/app/src/main/cpp/vocal_separation.cpp"; sourceTree = SOURCE_ROOT; };
+		100000010000000000000005 /* RubberBandSingle.cpp */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = "../.tools/rubberband/single/RubberBandSingle.cpp"; sourceTree = SOURCE_ROOT; };
+		100000010000000000000006 /* kiss_fft.c */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "../.tools/rubberband/src/ext/kissfft/kiss_fft.c"; sourceTree = SOURCE_ROOT; };
+		100000010000000000000007 /* kiss_fftr.c */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "../.tools/rubberband/src/ext/kissfft/kiss_fftr.c"; sourceTree = SOURCE_ROOT; };
+		100000010000000000000008 /* onnxruntime.xcframework */ = { isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = "../.tools/onnxruntime-ios-1.23.2/onnxruntime.xcframework"; sourceTree = SOURCE_ROOT; };
+
+		/* Swift Core Sources */
+		100000020000000000000001 /* Localization.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Core/Localization.swift"; sourceTree = SOURCE_ROOT; };
+		100000020000000000000002 /* ImportFiles.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Core/ImportFiles.swift"; sourceTree = SOURCE_ROOT; };
+		100000020000000000000003 /* AudioFiles.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Core/AudioFiles.swift"; sourceTree = SOURCE_ROOT; };
+		100000020000000000000004 /* Lyrics.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Core/Lyrics.swift"; sourceTree = SOURCE_ROOT; };
+		100000020000000000000005 /* TrackLibrary.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Core/TrackLibrary.swift"; sourceTree = SOURCE_ROOT; };
+		100000020000000000000006 /* Playback.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Core/Playback.swift"; sourceTree = SOURCE_ROOT; };
+		100000020000000000000007 /* AppState.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Core/AppState.swift"; sourceTree = SOURCE_ROOT; };
+
+		/* Swift Sync Sources */
+		100000030000000000000001 /* PeerSync.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Sync/PeerSync.swift"; sourceTree = SOURCE_ROOT; };
+		100000030000000000000002 /* DevicePairingClient.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Sync/DevicePairingClient.swift"; sourceTree = SOURCE_ROOT; };
+		100000030000000000000003 /* BrowserTransferServer.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Sync/BrowserTransferServer.swift"; sourceTree = SOURCE_ROOT; };
+
+		/* Swift UI Sources */
+		100000040000000000000001 /* DesignSystem.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/UI/DesignSystem.swift"; sourceTree = SOURCE_ROOT; };
+		100000040000000000000002 /* DocumentPicker.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/UI/DocumentPicker.swift"; sourceTree = SOURCE_ROOT; };
+		100000040000000000000003 /* LibraryTabView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/UI/LibraryTabView.swift"; sourceTree = SOURCE_ROOT; };
+		100000040000000000000004 /* SettingsTabView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/UI/SettingsTabView.swift"; sourceTree = SOURCE_ROOT; };
+		100000040000000000000005 /* PracticeScreenView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/UI/PracticeScreenView.swift"; sourceTree = SOURCE_ROOT; };
+		100000040000000000000006 /* RootView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/UI/RootView.swift"; sourceTree = SOURCE_ROOT; };
+		100000040000000000000007 /* KareokeiOSApp.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/UI/KareokeiOSApp.swift"; sourceTree = SOURCE_ROOT; };
+
+		/* Swift UI Sheet Sources */
+		100000050000000000000001 /* ImportMenuSheetView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/UI/Sheets/ImportMenuSheetView.swift"; sourceTree = SOURCE_ROOT; };
+		100000050000000000000002 /* SortSheetView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/UI/Sheets/SortSheetView.swift"; sourceTree = SOURCE_ROOT; };
+		100000050000000000000003 /* TrackActionSheetView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/UI/Sheets/TrackActionSheetView.swift"; sourceTree = SOURCE_ROOT; };
+		100000050000000000000004 /* PitchSpeedSheetView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/UI/Sheets/PitchSpeedSheetView.swift"; sourceTree = SOURCE_ROOT; };
+		100000050000000000000005 /* VocalMixSheetView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/UI/Sheets/VocalMixSheetView.swift"; sourceTree = SOURCE_ROOT; };
+		100000050000000000000006 /* LoopControlSheetView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/UI/Sheets/LoopControlSheetView.swift"; sourceTree = SOURCE_ROOT; };
+		100000050000000000000007 /* LyricsOffsetSheetView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/UI/Sheets/LyricsOffsetSheetView.swift"; sourceTree = SOURCE_ROOT; };
+		100000050000000000000008 /* DevicePairingSheetView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/UI/Sheets/DevicePairingSheetView.swift"; sourceTree = SOURCE_ROOT; };
+		100000050000000000000009 /* TransferSheetView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/UI/Sheets/TransferSheetView.swift"; sourceTree = SOURCE_ROOT; };
+
+		/* Resources & Config */
+		100000060000000000000001 /* Assets.xcassets */ = { isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Resources/Assets.xcassets"; sourceTree = SOURCE_ROOT; };
+		100000060000000000000002 /* zh-Hans */ = { isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "Resources/zh-Hans.lproj/Localizable.strings"; sourceTree = SOURCE_ROOT; };
+		100000060000000000000003 /* en */ = { isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "Resources/en.lproj/Localizable.strings"; sourceTree = SOURCE_ROOT; };
+		100000060000000000000004 /* Localizable.strings */ = { isa = PBXVariantGroup; children = (100000060000000000000002 /* zh-Hans */, 100000060000000000000003 /* en */); name = Localizable.strings; sourceTree = "<group>"; };
+		100000060000000000000005 /* htdemucs.onnx */ = { isa = PBXFileReference; lastKnownFileType = file; path = "../android/app/src/main/assets/models/htdemucs.onnx"; sourceTree = SOURCE_ROOT; };
+		100000060000000000000006 /* transfer */ = { isa = PBXFileReference; lastKnownFileType = folder; path = "../android/app/src/main/assets/transfer"; sourceTree = SOURCE_ROOT; };
+		100000060000000000000007 /* ONNXRuntime-LICENSE.txt */ = { isa = PBXFileReference; lastKnownFileType = text; path = "../.tools/onnxruntime-ios-1.23.2/ONNXRuntime-LICENSE.txt"; sourceTree = SOURCE_ROOT; };
+		100000060000000000000008 /* ONNXRuntime-ThirdPartyNotices.txt */ = { isa = PBXFileReference; lastKnownFileType = text; path = "../.tools/onnxruntime-ios-1.23.2/ONNXRuntime-ThirdPartyNotices.txt"; sourceTree = SOURCE_ROOT; };
+		100000060000000000000009 /* htdemucs-MIT.txt */ = { isa = PBXFileReference; lastKnownFileType = text; path = "../android/app/src/main/assets/licenses/htdemucs-MIT.txt"; sourceTree = SOURCE_ROOT; };
+		10000006000000000000000A /* COPYING */ = { isa = PBXFileReference; lastKnownFileType = text; path = "../.tools/rubberband/COPYING"; sourceTree = SOURCE_ROOT; };
+		10000006000000000000000B /* LICENSE */ = { isa = PBXFileReference; lastKnownFileType = text; path = "../.tools/dr_libs/LICENSE"; sourceTree = SOURCE_ROOT; };
+		10000006000000000000000C /* kissfft-BSD.txt */ = { isa = PBXFileReference; lastKnownFileType = text; path = "../android/app/src/main/assets/licenses/kissfft-BSD.txt"; sourceTree = SOURCE_ROOT; };
+		10000006000000000000000D /* ncmc-MIT.txt */ = { isa = PBXFileReference; lastKnownFileType = text; path = "../android/app/src/main/assets/licenses/ncmc-MIT.txt"; sourceTree = SOURCE_ROOT; };
+		10000006000000000000000E /* Info.plist */ = { isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info.plist"; sourceTree = SOURCE_ROOT; };
+		10000006000000000000000F /* zh-Hans */ = { isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "Resources/zh-Hans.lproj/InfoPlist.strings"; sourceTree = SOURCE_ROOT; };
+		100000060000000000000010 /* en */ = { isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "Resources/en.lproj/InfoPlist.strings"; sourceTree = SOURCE_ROOT; };
+		100000060000000000000011 /* InfoPlist.strings */ = { isa = PBXVariantGroup; children = (10000006000000000000000F /* zh-Hans */, 100000060000000000000010 /* en */); name = InfoPlist.strings; sourceTree = "<group>"; };
+
+		/* Tests */
+		100000070000000000000001 /* KareokeiOSTests.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Tests/KareokeiOSTests.swift"; sourceTree = SOURCE_ROOT; };
+
+		/* Products */
+		100000080000000000000001 /* Kareoke.app */ = { isa = PBXFileReference; explicitFileType = wrapper.application; path = "Kareoke.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		100000080000000000000002 /* KareokeiOSTests.xctest */ = { isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = "KareokeiOSTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+
+		/* Build Files */
+		200000010000000000000002 /* AudioBridge.cpp */ = { isa = PBXBuildFile; fileRef = 100000010000000000000002; };
+		200000010000000000000004 /* vocal_separation.cpp */ = { isa = PBXBuildFile; fileRef = 100000010000000000000004; };
+		200000010000000000000005 /* RubberBandSingle.cpp */ = { isa = PBXBuildFile; fileRef = 100000010000000000000005; };
+		200000010000000000000006 /* kiss_fft.c */ = { isa = PBXBuildFile; fileRef = 100000010000000000000006; };
+		200000010000000000000007 /* kiss_fftr.c */ = { isa = PBXBuildFile; fileRef = 100000010000000000000007; };
+		200000010000000000000008 /* onnxruntime.xcframework in Frameworks */ = { isa = PBXBuildFile; fileRef = 100000010000000000000008; };
+
+		200000020000000000000001 /* Localization.swift */ = { isa = PBXBuildFile; fileRef = 100000020000000000000001; };
+		200000020000000000000002 /* ImportFiles.swift */ = { isa = PBXBuildFile; fileRef = 100000020000000000000002; };
+		200000020000000000000003 /* AudioFiles.swift */ = { isa = PBXBuildFile; fileRef = 100000020000000000000003; };
+		200000020000000000000004 /* Lyrics.swift */ = { isa = PBXBuildFile; fileRef = 100000020000000000000004; };
+		200000020000000000000005 /* TrackLibrary.swift */ = { isa = PBXBuildFile; fileRef = 100000020000000000000005; };
+		200000020000000000000006 /* Playback.swift */ = { isa = PBXBuildFile; fileRef = 100000020000000000000006; };
+		200000020000000000000007 /* AppState.swift */ = { isa = PBXBuildFile; fileRef = 100000020000000000000007; };
+
+		200000030000000000000001 /* PeerSync.swift */ = { isa = PBXBuildFile; fileRef = 100000030000000000000001; };
+		200000030000000000000002 /* DevicePairingClient.swift */ = { isa = PBXBuildFile; fileRef = 100000030000000000000002; };
+		200000030000000000000003 /* BrowserTransferServer.swift */ = { isa = PBXBuildFile; fileRef = 100000030000000000000003; };
+
+		200000040000000000000001 /* DesignSystem.swift */ = { isa = PBXBuildFile; fileRef = 100000040000000000000001; };
+		200000040000000000000002 /* DocumentPicker.swift */ = { isa = PBXBuildFile; fileRef = 100000040000000000000002; };
+		200000040000000000000003 /* LibraryTabView.swift */ = { isa = PBXBuildFile; fileRef = 100000040000000000000003; };
+		200000040000000000000004 /* SettingsTabView.swift */ = { isa = PBXBuildFile; fileRef = 100000040000000000000004; };
+		200000040000000000000005 /* PracticeScreenView.swift */ = { isa = PBXBuildFile; fileRef = 100000040000000000000005; };
+		200000040000000000000006 /* RootView.swift */ = { isa = PBXBuildFile; fileRef = 100000040000000000000006; };
+		200000040000000000000007 /* KareokeiOSApp.swift */ = { isa = PBXBuildFile; fileRef = 100000040000000000000007; };
+
+		200000050000000000000001 /* ImportMenuSheetView.swift */ = { isa = PBXBuildFile; fileRef = 100000050000000000000001; };
+		200000050000000000000002 /* SortSheetView.swift */ = { isa = PBXBuildFile; fileRef = 100000050000000000000002; };
+		200000050000000000000003 /* TrackActionSheetView.swift */ = { isa = PBXBuildFile; fileRef = 100000050000000000000003; };
+		200000050000000000000004 /* PitchSpeedSheetView.swift */ = { isa = PBXBuildFile; fileRef = 100000050000000000000004; };
+		200000050000000000000005 /* VocalMixSheetView.swift */ = { isa = PBXBuildFile; fileRef = 100000050000000000000005; };
+		200000050000000000000006 /* LoopControlSheetView.swift */ = { isa = PBXBuildFile; fileRef = 100000050000000000000006; };
+		200000050000000000000007 /* LyricsOffsetSheetView.swift */ = { isa = PBXBuildFile; fileRef = 100000050000000000000007; };
+		200000050000000000000008 /* DevicePairingSheetView.swift */ = { isa = PBXBuildFile; fileRef = 100000050000000000000008; };
+		200000050000000000000009 /* TransferSheetView.swift */ = { isa = PBXBuildFile; fileRef = 100000050000000000000009; };
+
+		200000060000000000000001 /* Assets.xcassets in Resources */ = { isa = PBXBuildFile; fileRef = 100000060000000000000001; };
+		200000060000000000000011 /* InfoPlist.strings in Resources */ = { isa = PBXBuildFile; fileRef = 100000060000000000000011; };
+		200000060000000000000004 /* Localizable.strings in Resources */ = { isa = PBXBuildFile; fileRef = 100000060000000000000004; };
+		200000060000000000000005 /* htdemucs.onnx in Resources */ = { isa = PBXBuildFile; fileRef = 100000060000000000000005; };
+		200000060000000000000006 /* transfer in Resources */ = { isa = PBXBuildFile; fileRef = 100000060000000000000006; };
+		200000060000000000000007 /* ONNXRuntime-LICENSE.txt in Resources */ = { isa = PBXBuildFile; fileRef = 100000060000000000000007; };
+		200000060000000000000008 /* ONNXRuntime-ThirdPartyNotices.txt in Resources */ = { isa = PBXBuildFile; fileRef = 100000060000000000000008; };
+		200000060000000000000009 /* htdemucs-MIT.txt in Resources */ = { isa = PBXBuildFile; fileRef = 100000060000000000000009; };
+		20000006000000000000000A /* COPYING in Resources */ = { isa = PBXBuildFile; fileRef = 10000006000000000000000A; };
+		20000006000000000000000B /* LICENSE in Resources */ = { isa = PBXBuildFile; fileRef = 10000006000000000000000B; };
+		20000006000000000000000C /* kissfft-BSD.txt in Resources */ = { isa = PBXBuildFile; fileRef = 10000006000000000000000C; };
+		20000006000000000000000D /* ncmc-MIT.txt in Resources */ = { isa = PBXBuildFile; fileRef = 10000006000000000000000D; };
+
+		200000070000000000000001 /* KareokeiOSTests.swift in Sources */ = { isa = PBXBuildFile; fileRef = 100000070000000000000001; };
+
+		/* Groups */
+		300000010000000000000001 /* Core */ = { isa = PBXGroup; name = Core; children = (
+			100000020000000000000001, 100000020000000000000002, 100000020000000000000003,
+			100000020000000000000004, 100000020000000000000005, 100000020000000000000006,
+			100000020000000000000007
+		); sourceTree = "<group>"; };
+		300000010000000000000002 /* Sync */ = { isa = PBXGroup; name = Sync; children = (
+			100000030000000000000001, 100000030000000000000002, 100000030000000000000003
+		); sourceTree = "<group>"; };
+		300000010000000000000003 /* Sheets */ = { isa = PBXGroup; name = Sheets; children = (
+			100000050000000000000001, 100000050000000000000002, 100000050000000000000003,
+			100000050000000000000004, 100000050000000000000005, 100000050000000000000006,
+			100000050000000000000007, 100000050000000000000008, 100000050000000000000009
+		); sourceTree = "<group>"; };
+		300000010000000000000004 /* UI */ = { isa = PBXGroup; name = UI; children = (
+			100000040000000000000001, 100000040000000000000002, 100000040000000000000003,
+			100000040000000000000004, 100000040000000000000005, 100000040000000000000006,
+			100000040000000000000007, 300000010000000000000003
+		); sourceTree = "<group>"; };
+		300000010000000000000005 /* Sources */ = { isa = PBXGroup; name = Sources; children = (
+			300000010000000000000001, 300000010000000000000002, 300000010000000000000004
+		); sourceTree = "<group>"; };
+		300000010000000000000006 /* Native */ = { isa = PBXGroup; name = Native; children = (
+			100000010000000000000001, 100000010000000000000002, 100000010000000000000003,
+			100000010000000000000004, 100000010000000000000005, 100000010000000000000006,
+			100000010000000000000007, 100000010000000000000008
+		); sourceTree = "<group>"; };
+		300000010000000000000007 /* Resources */ = { isa = PBXGroup; name = Resources; children = (
+			100000060000000000000001, 100000060000000000000004, 100000060000000000000011, 100000060000000000000005,
+			100000060000000000000006, 100000060000000000000007, 100000060000000000000008,
+			100000060000000000000009, 10000006000000000000000A, 10000006000000000000000B,
+			10000006000000000000000C, 10000006000000000000000D, 10000006000000000000000E
+		); sourceTree = "<group>"; };
+		300000010000000000000008 /* Tests */ = { isa = PBXGroup; name = Tests; children = (100000070000000000000001); sourceTree = "<group>"; };
+		300000010000000000000009 /* Products */ = { isa = PBXGroup; name = Products; children = (100000080000000000000001, 100000080000000000000002); sourceTree = "<group>"; };
+		30000001000000000000000A /* Root */ = { isa = PBXGroup; children = (
+			300000010000000000000005, 300000010000000000000006, 300000010000000000000007,
+			300000010000000000000008, 300000010000000000000009
+		); sourceTree = "<group>"; };
+
+		/* Build Phases */
+		400000010000000000000001 /* Sources */ = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (
+			200000010000000000000002, 200000010000000000000004, 200000010000000000000005,
+			200000010000000000000006, 200000010000000000000007,
+			200000020000000000000001, 200000020000000000000002, 200000020000000000000003,
+			200000020000000000000004, 200000020000000000000005, 200000020000000000000006,
+			200000020000000000000007,
+			200000030000000000000001, 200000030000000000000002, 200000030000000000000003,
+			200000040000000000000001, 200000040000000000000002, 200000040000000000000003,
+			200000040000000000000004, 200000040000000000000005, 200000040000000000000006,
+			200000040000000000000007,
+			200000050000000000000001, 200000050000000000000002, 200000050000000000000003,
+			200000050000000000000004, 200000050000000000000005, 200000050000000000000006,
+			200000050000000000000007, 200000050000000000000008, 200000050000000000000009
+		); runOnlyForDeploymentPostprocessing = 0; };
+
+		400000010000000000000002 /* Frameworks */ = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (
+			200000010000000000000008
+		); runOnlyForDeploymentPostprocessing = 0; };
+
+		400000010000000000000003 /* Resources */ = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (
+			200000060000000000000001, 200000060000000000000004, 200000060000000000000011, 200000060000000000000005,
+			200000060000000000000006, 200000060000000000000007, 200000060000000000000008,
+			200000060000000000000009, 20000006000000000000000A, 20000006000000000000000B,
+			20000006000000000000000C, 20000006000000000000000D
+		); runOnlyForDeploymentPostprocessing = 0; };
+
+		400000020000000000000001 /* Test Sources */ = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (200000070000000000000001); runOnlyForDeploymentPostprocessing = 0; };
+		400000020000000000000002 /* Test Frameworks */ = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+
+		/* Target Dependency & Proxy */
+		500000010000000000000001 /* PBXContainerItemProxy */ = { isa = PBXContainerItemProxy; containerPortal = 600000010000000000000001; proxyType = 1; remoteGlobalIDString = 600000020000000000000001; remoteInfo = Kareoke; };
+		500000010000000000000002 /* PBXTargetDependency */ = { isa = PBXTargetDependency; target = 600000020000000000000001; targetProxy = 500000010000000000000001; };
+
+		/* Targets */
+		600000020000000000000001 /* Kareoke */ = { isa = PBXNativeTarget; buildConfigurationList = 700000020000000000000001; buildPhases = (
+			400000010000000000000001, 400000010000000000000002, 400000010000000000000003
+		); buildRules = (); dependencies = (); name = Kareoke; productName = Kareoke; productReference = 100000080000000000000001; productType = "com.apple.product-type.application"; };
+
+		600000020000000000000002 /* KareokeiOSTests */ = { isa = PBXNativeTarget; buildConfigurationList = 700000030000000000000001; buildPhases = (
+			400000020000000000000001, 400000020000000000000002
+		); buildRules = (); dependencies = (500000010000000000000002); name = KareokeiOSTests; productName = KareokeiOSTests; productReference = 100000080000000000000002; productType = "com.apple.product-type.bundle.unit-test"; };
+
+		/* Project */
+		600000010000000000000001 /* Project object */ = { isa = PBXProject; attributes = {
+			LastUpgradeCheck = 2720;
+			TargetAttributes = {
+				600000020000000000000002 = { TestTargetID = 600000020000000000000001; };
+			};
+		}; buildConfigurationList = 700000010000000000000001; compatibilityVersion = "Xcode 14.0"; developmentRegion = "zh-Hans"; knownRegions = ("zh-Hans", en, Base); mainGroup = 30000001000000000000000A; productRefGroup = 300000010000000000000009; projectDirPath = ""; projectRoot = ""; targets = (600000020000000000000001, 600000020000000000000002); };
+
+		/* Build Configurations */
+		800000010000000000000001 /* Project Debug */ = { isa = XCBuildConfiguration; name = Debug; buildSettings = {
+			SDKROOT = iphoneos;
+			IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+			SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+			TARGETED_DEVICE_FAMILY = 1;
+			CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+			CLANG_ENABLE_MODULES = YES;
+			SWIFT_VERSION = 5.0;
+			GCC_C_LANGUAGE_STANDARD = gnu17;
+			SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			GCC_OPTIMIZATION_LEVEL = 2;
+			ENABLE_TESTABILITY = YES;
+		}; };
+		800000010000000000000002 /* Project Release */ = { isa = XCBuildConfiguration; name = Release; buildSettings = {
+			SDKROOT = iphoneos;
+			IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+			SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+			TARGETED_DEVICE_FAMILY = 1;
+			CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+			CLANG_ENABLE_MODULES = YES;
+			SWIFT_VERSION = 5.0;
+			GCC_C_LANGUAGE_STANDARD = gnu17;
+			SWIFT_OPTIMIZATION_LEVEL = "-O";
+			GCC_OPTIMIZATION_LEVEL = 2;
+		}; };
+
+		800000020000000000000001 /* App Debug */ = { isa = XCBuildConfiguration; name = Debug; buildSettings = {
+			PRODUCT_NAME = Kareoke;
+			EXECUTABLE_NAME = Kareoke;
+			PRODUCT_MODULE_NAME = Kareoke;
+			PRODUCT_BUNDLE_IDENTIFIER = io.github.ryotakx.kingofkge.ios;
+			INFOPLIST_FILE = Info.plist;
+			GENERATE_INFOPLIST_FILE = NO;
+			ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+			HEADER_SEARCH_PATHS = (
+				"$(SRCROOT)/../shared/audio",
+				"$(SRCROOT)/../android/app/src/main/cpp",
+				"$(SRCROOT)/../.tools/onnxruntime-ios-1.23.2/include",
+				"$(SRCROOT)/../.tools/rubberband",
+				"$(SRCROOT)/../.tools/rubberband/src/ext/kissfft",
+				"$(SRCROOT)/../.tools/dr_libs"
+			);
+			SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/Native/AudioBridge.h";
+			OTHER_LDFLAGS = ("-lc++", "-lsqlite3", "-framework", Accelerate, "-framework", AudioToolbox, "-framework", CoreML, "-framework", Foundation);
+		}; };
+		800000020000000000000002 /* App Release */ = { isa = XCBuildConfiguration; name = Release; buildSettings = {
+			PRODUCT_NAME = Kareoke;
+			EXECUTABLE_NAME = Kareoke;
+			PRODUCT_MODULE_NAME = Kareoke;
+			PRODUCT_BUNDLE_IDENTIFIER = io.github.ryotakx.kingofkge.ios;
+			INFOPLIST_FILE = Info.plist;
+			GENERATE_INFOPLIST_FILE = NO;
+			ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+			HEADER_SEARCH_PATHS = (
+				"$(SRCROOT)/../shared/audio",
+				"$(SRCROOT)/../android/app/src/main/cpp",
+				"$(SRCROOT)/../.tools/onnxruntime-ios-1.23.2/include",
+				"$(SRCROOT)/../.tools/rubberband",
+				"$(SRCROOT)/../.tools/rubberband/src/ext/kissfft",
+				"$(SRCROOT)/../.tools/dr_libs"
+			);
+			SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/Native/AudioBridge.h";
+			OTHER_LDFLAGS = ("-lc++", "-lsqlite3", "-framework", Accelerate, "-framework", AudioToolbox, "-framework", CoreML, "-framework", Foundation);
+		}; };
+
+		800000030000000000000001 /* Test Debug */ = { isa = XCBuildConfiguration; name = Debug; buildSettings = {
+			PRODUCT_NAME = "$(TARGET_NAME)";
+			GENERATE_INFOPLIST_FILE = YES;
+			PRODUCT_BUNDLE_IDENTIFIER = io.github.ryotakx.kingofkge.ios.tests;
+			TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Kareoke.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Kareoke";
+			BUNDLE_LOADER = "$(TEST_HOST)";
+		}; };
+		800000030000000000000002 /* Test Release */ = { isa = XCBuildConfiguration; name = Release; buildSettings = {
+			PRODUCT_NAME = "$(TARGET_NAME)";
+			GENERATE_INFOPLIST_FILE = YES;
+			PRODUCT_BUNDLE_IDENTIFIER = io.github.ryotakx.kingofkge.ios.tests;
+			TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Kareoke.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Kareoke";
+			BUNDLE_LOADER = "$(TEST_HOST)";
+		}; };
+
+		700000010000000000000001 /* Project */ = { isa = XCConfigurationList; buildConfigurations = (800000010000000000000001, 800000010000000000000002); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		700000020000000000000001 /* App */ = { isa = XCConfigurationList; buildConfigurations = (800000020000000000000001, 800000020000000000000002); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		700000030000000000000001 /* Tests */ = { isa = XCConfigurationList; buildConfigurations = (800000030000000000000001, 800000030000000000000002); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+	};
+	rootObject = 600000010000000000000001 /* Project object */;
+}

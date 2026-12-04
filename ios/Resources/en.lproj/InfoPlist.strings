@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "King of Kge";
+"NSCameraUsageDescription" = "Used to scan the Device Transfer QR code on your Mac to pair and sync your library.";
+"NSLocalNetworkUsageDescription" = "Used to connect to your Mac for Device Transfer or run the browser song import server on the same Wi-Fi.";

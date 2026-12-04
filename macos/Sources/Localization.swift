@@ -5,7 +5,7 @@ import Observation
 @Observable
 final class AppLanguage {
     static let shared = AppLanguage()
-    static let storageKey = "app-language"
+    nonisolated static let storageKey = "app-language"
 
     var code: String {
         didSet {
@@ -50,4 +50,27 @@ final class AppLanguage {
 
 @MainActor func L(_ key: String, _ args: CVarArg...) -> String {
     AppLanguage.shared.format(key, args)
+}
+
+private func resolveLanguageCode() -> String {
+    if let saved = UserDefaults.standard.string(forKey: AppLanguage.storageKey),
+       saved == "zh-Hans" || saved == "en" {
+        return saved
+    }
+    let preferred = Locale.preferredLanguages.first ?? ""
+    return preferred.lowercased().hasPrefix("en") ? "en" : "zh-Hans"
+}
+
+func LBG(_ key: String) -> String {
+    let code = resolveLanguageCode()
+    if let path = Bundle.main.path(forResource: code, ofType: "lproj"),
+       let localized = Bundle(path: path) {
+        return localized.localizedString(forKey: key, value: key, table: nil)
+    }
+    return Bundle.main.localizedString(forKey: key, value: key, table: nil)
+}
+
+func LBG(_ key: String, _ args: CVarArg...) -> String {
+    let code = resolveLanguageCode()
+    return String(format: LBG(key), locale: Locale(identifier: code), arguments: args)
 }
