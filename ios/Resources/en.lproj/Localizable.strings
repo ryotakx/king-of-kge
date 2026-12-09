@@ -295,3 +295,66 @@
 "lyrics.fetch.not_found" = "No matching lyrics found";
 "lyrics.fetch.romaji_not_found" = "No romaji available";
 "lyrics.fetch.network_error" = "Network error, please try again";
+
+"mix.vocal_solo" = "Vocal solo";
+"mix.readout.vocal_solo" = "Vocal solo demo (phase cancellation)";
+"mix.toast.vocal_solo" = "Switched to vocal solo demo";
+
+"song.action.delete_lyrics" = "Delete current lyrics";
+"delete_lyrics.title" = "Delete lyrics";
+"delete_lyrics.message" = "Remove the current lyrics and cached romaji for “%@”? The original audio and backing track will be kept.";
+"lyrics.deleted" = "Current lyrics deleted";
+
+"track.untitled" = "Untitled track";
+"playback.err.interrupted" = "Audio playback was interrupted.";
+
+"peersync.kind.audio" = "Audio";
+"peersync.kind.lyrics" = "Lyrics";
+"peersync.kind.accompaniment" = "Backing";
+"peersync.kind.romaji" = "Romaji";
+
+"err.db.open" = "Could not open the local library.";
+"err.db.init" = "Could not initialize the local library.";
+"err.db.access" = "Could not access the local library.";
+"err.db.read" = "Could not read the local library.";
+"err.db.write" = "Failed to save library data. Check free disk space.";
+"err.db.delete" = "Could not remove the local track.";
+"err.lyrics.too_large" = "Lyrics file exceeds 2 MiB.";
+"err.lyrics.unreadable" = "Lyrics file is empty or uses an unsupported encoding.";
+"err.lyrics.conflict" = "Differs from existing lyrics; kept the library version.";
+"err.folder.unreadable" = "Could not read the folder. Please link it again.";
+"err.file.unexpected_eof" = "Unexpected end of file.";
+"err.file.changed_comparing" = "File changed during comparison.";
+"err.file.modifying" = "File is still being modified. Please try again shortly.";
+"err.file.unreadable" = "File is unreadable or empty.";
+"err.file.size_limit" = "File exceeds the import size limit.";
+"err.flac.invalid_header" = "Invalid FLAC file header.";
+"err.flac.incomplete" = "Incomplete FLAC audio data.";
+"err.ncm.unsupported" = "Not a supported NCM file.";
+"err.ncm.invalid_key_length" = "Invalid NCM key length.";
+"err.ncm.invalid_key" = "Invalid NCM key.";
+"err.ncm.invalid_artwork" = "Invalid NCM cover art length.";
+"err.ncm.incomplete_audio" = "Incomplete NCM audio data.";
+"err.ncm.header_too_large" = "NCM header is too large.";
+"err.temp.create_failed" = "Could not create a temporary import file.";
+"err.audio.too_large" = "Audio file exceeds 100 MiB.";
+"err.audio.unsupported_format" = "Unsupported audio format.";
+"err.audio.decode_specs" = "Only MP3 or AAC-LC with 22.05–192 kHz and 1–2 channels is supported.";
+"err.audio.decode_limit" = "Decoded audio cache exceeds 1 GiB.";
+"err.audio.decode_empty" = "Decoded audio output is empty.";
+"err.audio.decode_original" = "Could not decode the original audio.";
+"err.audio.corrupt" = "Audio data is corrupted or still downloading.";
+"err.accomp.missing_model" = "Accompaniment model is missing from the app bundle.";
+"err.accomp.failed" = "Accompaniment generation failed.\n%@";
+"err.accomp.invalid_flac" = "Accompaniment must be a valid FLAC matching the original track's sample rate, channels, and frame count.";
+"err.track.removed" = "Track has been removed.";
+"err.track.empty_title" = "Track title cannot be empty.";
+"err.library.too_many_tracks" = "Too many tracks in library.";
+"err.library.checksum_mismatch" = "Library copy checksum verification failed.";
+"err.import.accomp_from_menu" = "Please import backing tracks from the track menu.";
+"err.import.select_audio_first" = "Please select an original audio file first, or import lyrics from the track menu.";
+"err.playback.ring_open" = "Could not allocate playback buffer.";
+"err.playback.open_audio" = "Could not open audio for this track.";
+"err.playback.open_accompaniment" = "Could not open backing track for this song.";
+"err.playback.configure" = "Could not configure playback range.";
+"err.playback.read_data" = "Failed to read audio samples.";

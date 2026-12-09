@@ -1,3 +1,4 @@
+import KareokeCore
 import SwiftUI
 
 struct LoopControlSheetView: View {
@@ -196,7 +197,7 @@ struct LoopControlSheetView: View {
         }
         .scrollIndicators(.hidden)
         .background(palette.bg)
-        .presentationDetents([.large])
+        .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationBackground(palette.bg)
         .presentationCornerRadius(28)

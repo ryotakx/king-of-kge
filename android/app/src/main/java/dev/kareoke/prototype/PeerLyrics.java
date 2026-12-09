@@ -36,7 +36,7 @@ final class PeerLyrics {
             }
             return (String.format(Locale.ROOT, "[%02d:%02d.%03d]", time / 60_000, time / 1000 % 60, time % 1000)
                     + text).trim();
-        } catch (org.json.JSONException ignored) { return input; }
+        } catch (Exception ignored) { return input; }
     }
 
 }

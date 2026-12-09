@@ -42,7 +42,8 @@ public class LibraryMigrationTest {
                         LibraryDatabase.MIGRATION_4_5,
                         LibraryDatabase.MIGRATION_5_6,
                         LibraryDatabase.MIGRATION_6_7,
-                        LibraryDatabase.MIGRATION_7_8)
+                        LibraryDatabase.MIGRATION_7_8,
+                        LibraryDatabase.MIGRATION_8_9)
                 .allowMainThreadQueries()
                 .build();
 
@@ -61,7 +62,6 @@ public class LibraryMigrationTest {
         PracticeStateEntity state = dao.getPracticeState();
         assertNotNull(state);
         assertEquals("legacy-track", state.trackId);
-        assertEquals("legacy-region", state.regionId);
         assertEquals(44_100L, state.positionFrames);
         assertEquals(-2.0, state.semitones, 0.0);
         assertEquals(0.85, state.speed, 0.0);
@@ -69,6 +69,7 @@ public class LibraryMigrationTest {
         assertEquals(11_025L, state.loopStartFrame);
         assertEquals(33_075L, state.loopEndFrame);
         assertEquals(0.0, state.accompanimentMix, 0.0);
+        assertEquals(false, state.vocalSolo);
 
         TrackPracticeEntity perTrack = dao.getTrackPractice("legacy-track");
         assertNotNull(perTrack);
@@ -77,7 +78,11 @@ public class LibraryMigrationTest {
         assertEquals(11_025L, perTrack.loopStartFrame);
         assertEquals(33_075L, perTrack.loopEndFrame);
         assertEquals(0.0, perTrack.accompanimentMix, 0.0);
-        assertEquals(1, dao.getRegions("legacy-track").size());
+        assertEquals(false, perTrack.vocalSolo);
+        try (android.database.Cursor c = database.getOpenHelper().getReadableDatabase()
+                .query("SELECT name FROM sqlite_master WHERE type='table' AND name='practice_regions'")) {
+            assertEquals(0, c.getCount());
+        }
         dao.insertTrack(new TrackEntity("other", "other-hash", "other", "other", null,
                 "tracks/other.flac", "flac", 44100, 2, 100000, 10, 1));
         dao.putTrackPractice(new TrackPracticeEntity("other", 400, 3, 1.15,

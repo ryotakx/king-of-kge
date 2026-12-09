@@ -167,14 +167,15 @@ public final class LyricsAdapter extends RecyclerView.Adapter<LyricsAdapter.Hold
                 && line.timeMs >= activeLoopStartMs - 150
                 && line.timeMs < activeLoopEndMs - 80;
 
-        if (inSelection) {
-            h.row.setBackground(UiUtil.rippleRounded(ctx, palette.surfaceAccentTint, palette.ripple, 14f));
-        } else {
-            h.row.setBackground(UiUtil.rippleRounded(ctx, 0x00000000, palette.ripple, 14f));
+        if (h.cachedSelection != inSelection || h.cachedPalettePrimary != palette.primary) {
+            h.cachedSelection = inSelection;
+            h.cachedPalettePrimary = palette.primary;
+            h.row.setBackground(UiUtil.rippleRounded(
+                    ctx, inSelection ? palette.surfaceAccentTint : 0x00000000, palette.ripple, 14f));
+            h.loopBar.setBackground(UiUtil.rounded(ctx, palette.primary, 2f));
         }
 
         h.loopBar.setVisibility(inActiveLoop || inSelection ? View.VISIBLE : View.INVISIBLE);
-        h.loopBar.setBackground(UiUtil.rounded(ctx, palette.primary, 2f));
 
         CharSequence display = RomajiTextHelper.formatLine(ctx, line.text, romajiAssets, showRomaji, palette.ink);
         h.text.setText(display);
@@ -223,6 +224,8 @@ public final class LyricsAdapter extends RecyclerView.Adapter<LyricsAdapter.Hold
         final LinearLayout row;
         final View loopBar;
         final TextView text;
+        Boolean cachedSelection;
+        int cachedPalettePrimary;
 
         Holder(@NonNull LinearLayout row) {
             super(row);

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import KareokeCore
 import Observation
 import UniformTypeIdentifiers
 
@@ -43,6 +44,7 @@ enum LibrarySortDirection: String {
     }
     var editing: Song?
     var deleting: Song?
+    var deletingLyrics: Song?
     var autoGenerate = true
     var generating: String?
     var generationProgress = 0.0
@@ -60,6 +62,7 @@ enum LibrarySortDirection: String {
     @ObservationIgnored private var generationTask: Task<Void, Never>?
     @ObservationIgnored private var requested: Set<String> = []
     @ObservationIgnored private var generationIsAutomatic = false
+    @ObservationIgnored private var transferPausedGeneration = false
     @ObservationIgnored private var toastTask: Task<Void, Never>?
 
     init() {
@@ -79,6 +82,9 @@ enum LibrarySortDirection: String {
         if let rawDir = preferences.string(forKey: "library-sort-direction"),
            let storedDir = LibrarySortDirection(rawValue: rawDir) {
             sortDirection = storedDir
+        }
+        deviceLink.onTransferStateChanged = { [weak self] transferring in
+            self?.handleTransferStateChanged(transferring)
         }
     }
 
@@ -202,7 +208,7 @@ enum LibrarySortDirection: String {
     func chooseFiles() {
         guard !busy, let window = workspaceWindow else { return }
         let panel = NSOpenPanel()
-        panel.message = "选择歌曲，也可以一起选择同名歌词和伴奏。"
+        panel.message = L("panel.choose_files.message")
         panel.allowedContentTypes = (ImportCandidate.audioExtensions.union(ImportCandidate.lyricExtensions))
             .compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = true
@@ -215,7 +221,7 @@ enum LibrarySortDirection: String {
     func previewFiles(_ files: [URL]) {
         guard !busy, let library else { return }
         let candidates = ImportCandidate.pair(files.filter(\.isFileURL))
-        if candidates.isEmpty { error = "没有找到可导入的原曲。"; return }
+        if candidates.isEmpty { error = L("err.import.no_audio_found"); return }
         busy = true
         Task {
             defer { busy = false }
@@ -223,13 +229,36 @@ enum LibrarySortDirection: String {
         }
     }
 
+    func handleIncomingURLs(_ urls: [URL]) {
+        let fileURLs = urls.filter(\.isFileURL)
+        guard !fileURLs.isEmpty else { return }
+        if fileURLs.count == 1, let url = fileURLs.first, let song = currentSong {
+            let ext = url.pathExtension.lowercased()
+            if ImportCandidate.isCompanion(url) {
+                change { try await $0.importAccompaniment(url, song: song.id) } onDone: { [weak self] in
+                    self?.showToast(L("practice.status.accomp_imported"))
+                }
+                return
+            }
+            if ImportCandidate.lyricExtensions.contains(ext) {
+                change { try await $0.importLyrics(url, song: song.id, replace: true) } onDone: { [weak self] in
+                    self?.romajiRevision += 1
+                    self?.showToast(L("practice.status.lyrics_imported"))
+                    self?.enqueueAutoLyrics([song.id])
+                }
+                return
+            }
+        }
+        previewFiles(fileURLs)
+    }
+
     func chooseFolder() {
         guard !busy, let window = workspaceWindow else { return }
         let panel = NSOpenPanel()
-        panel.message = "选择网易云音乐下载目录或其他音频文件夹。"
+        panel.message = L("panel.choose_folder.message")
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
-        panel.prompt = "关联"
+        panel.prompt = L("panel.choose_folder.prompt")
         panel.beginSheetModal(for: window) { [weak self] result in
             guard result == .OK, let self, let url = panel.url else { return }
             do {
@@ -245,7 +274,7 @@ enum LibrarySortDirection: String {
                 saveFolders()
                 scan(folder)
             } catch {
-                self.error = "无法保存「\(url.lastPathComponent)」的访问授权。请退出 K歌之王，重新打开后再关联。"
+                self.error = L("err.folder.bookmark_save", url.lastPathComponent)
             }
         }
     }
@@ -262,7 +291,7 @@ enum LibrarySortDirection: String {
                     saveFolders()
                 }
                 preview = ImportPreview(folder: resolved, check: check)
-            } catch { self.error = "无法读取「\(folder.name)」。可在设置中解除关联后重新选择。\n\(error.localizedDescription)" }
+            } catch { self.error = L("err.folder.read_failed", folder.name, error.localizedDescription) }
         }
     }
 
@@ -323,12 +352,19 @@ enum LibrarySortDirection: String {
         change { try await $0.changeLyricsOffset(song.id, by: amount) }
     }
 
+    func deleteLyrics(_ song: Song) {
+        change { try await $0.deleteLyrics(song.id) } onDone: { [weak self] in
+            self?.romajiRevision += 1
+            self?.showToast(L("lyrics.deleted"))
+        }
+    }
+
     func chooseSidecar(_ song: Song, lyrics: Bool) {
         guard let window = workspaceWindow else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = (lyrics ? ["lrc", "txt"] : ["flac"]).compactMap { UTType(filenameExtension: $0) }
-        panel.prompt = "导入"
-        panel.message = lyrics ? "选择歌词文件。若已有歌词，导入后将替换当前歌词。" : "选择与原曲对齐的 FLAC 伴奏。"
+        panel.prompt = L("panel.choose_sidecar.prompt")
+        panel.message = L(lyrics ? "panel.choose_sidecar.lyrics_message" : "panel.choose_sidecar.accomp_message")
         panel.beginSheetModal(for: window) { [weak self] result in
             guard result == .OK, let url = panel.url else { return }
             self?.change { library in
@@ -439,8 +475,17 @@ enum LibrarySortDirection: String {
         startNextGeneration()
     }
 
+    private func handleTransferStateChanged(_ transferring: Bool) {
+        transferPausedGeneration = transferring
+        if transferring {
+            if generationIsAutomatic { generationTask?.cancel() }
+        } else {
+            startNextGeneration()
+        }
+    }
+
     private func startNextGeneration() {
-        guard generationTask == nil, let library else { return }
+        guard generationTask == nil, !transferPausedGeneration, let library else { return }
         let pending = songs.filter { $0.accompaniment == nil && generationFailures[$0.id] == nil }
         let next = pending.first { requested.contains($0.id) } ?? (autoGenerate ?
             pending.first { $0.id == currentSong?.id } ?? pending.first : nil)
@@ -460,14 +505,11 @@ enum LibrarySortDirection: String {
             do {
                 let track = try await library.prepare(song.id)
                 try Task.checkCancellation()
-                let worker = Task.detached(priority: .utility) { [weak self] in
-                    try generateAccompaniment(track, at: output) { value in
-                        Task { @MainActor [weak self] in
-                            if self?.generating == song.id { self?.generationProgress = value }
-                        }
+                try await generateAccompanimentAsync(track, at: output) { [weak self] value in
+                    Task { @MainActor [weak self] in
+                        if self?.generating == song.id { self?.generationProgress = value }
                     }
                 }
-                try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 try Task.checkCancellation()
                 try await library.publishGenerated(output, for: song.id)
                 await refresh()

@@ -3,6 +3,7 @@ package dev.kareoke.prototype;
 import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
+import android.media.AudioTimestamp;
 import android.media.AudioTrack;
 import android.os.Handler;
 import android.os.Looper;
@@ -44,6 +45,7 @@ public final class PlaybackController implements Closeable {
         public final boolean accompanimentAvailable;
         public final boolean accompanimentSelected;
         public final float accompanimentMix;
+        public final boolean vocalSolo;
         public final String message;
 
         StateSnapshot(State state, long positionFrames, long durationFrames, int sampleRate,
@@ -52,6 +54,17 @@ public final class PlaybackController implements Closeable {
                       int targetRounds, int completedRounds, String trackId,
                       boolean accompanimentAvailable, float accompanimentMix,
                       String message) {
+            this(state, positionFrames, durationFrames, sampleRate, semitones, speed, loopEnabled,
+                    loopStartFrames, loopEndFrames, leadFrames, gapMs, targetRounds, completedRounds,
+                    trackId, accompanimentAvailable, accompanimentMix, false, message);
+        }
+
+        StateSnapshot(State state, long positionFrames, long durationFrames, int sampleRate,
+                      double semitones, double speed, boolean loopEnabled,
+                      long loopStartFrames, long loopEndFrames, long leadFrames, long gapMs,
+                      int targetRounds, int completedRounds, String trackId,
+                      boolean accompanimentAvailable, float accompanimentMix,
+                      boolean vocalSolo, String message) {
             this.state = state;
             this.positionFrames = positionFrames;
             this.durationFrames = durationFrames;
@@ -68,7 +81,8 @@ public final class PlaybackController implements Closeable {
             this.trackId = trackId;
             this.accompanimentAvailable = accompanimentAvailable;
             this.accompanimentMix = accompanimentMix;
-            this.accompanimentSelected = accompanimentMix > 0.005f;
+            this.vocalSolo = vocalSolo;
+            this.accompanimentSelected = !vocalSolo && accompanimentMix > 0.005f;
             this.message = message;
         }
 
@@ -95,12 +109,16 @@ public final class PlaybackController implements Closeable {
     private String trackId;
     private boolean accompanimentAvailable;
     private float accompanimentMix;
+    private boolean vocalSolo;
     private AudioTrack output;
     private int sampleRate;
     private long durationFrames;
     private long currentFrame;
     private long segmentStart;
     private long segmentEnd;
+    private long anchorSourceFrame;
+    private long anchorOutputFrames;
+    private double anchorSpeed = 1.0;
     private long writtenFrames;
     private long generation;
     private long lastUpdateMs;
@@ -111,7 +129,7 @@ public final class PlaybackController implements Closeable {
     private boolean pausedDuringGap;
     private double semitones;
     private double speed = 1.0;
-    private boolean silent;
+    private volatile boolean silent;
     private boolean countSegmentOnBoundary;
     private boolean loopEnabled;
     private long loopStart;
@@ -124,6 +142,7 @@ public final class PlaybackController implements Closeable {
     private String message;
     private final float[] samples = new float[1024];
     private final long[] nativeStats = new long[5];
+    private final AudioTimestamp audioTimestamp = new AudioTimestamp();
 
     PlaybackController(Listener listener) {
         this(null, listener);
@@ -180,6 +199,10 @@ public final class PlaybackController implements Closeable {
         enqueue(() -> applyAccompanimentMixOnWorker(trackId, mix));
     }
 
+    void setVocalSolo(String trackId, boolean enabled) {
+        enqueue(() -> applyVocalSoloOnWorker(trackId, enabled));
+    }
+
     private void applyAccompanimentMixOnWorker(String trackId, float mix) {
         if (trackId == null || !trackId.equals(this.trackId) || !accompanimentAvailable || engine == 0) return;
         accompanimentMix = Float.isFinite(mix) ? Math.max(0.0f, Math.min(1.0f, mix)) : 0.0f;
@@ -187,6 +210,13 @@ public final class PlaybackController implements Closeable {
         Log.i(TAG, "audioSource mix=" + accompanimentMix +
                 " state=" + state + " position=" + displayPosition() +
                 " generation=" + generation + " completedRounds=" + completedRounds);
+        postState();
+    }
+
+    private void applyVocalSoloOnWorker(String trackId, boolean enabled) {
+        if (trackId == null || !trackId.equals(this.trackId) || !accompanimentAvailable || engine == 0) return;
+        vocalSolo = enabled;
+        NativeEngine.setVocalSolo(engine, vocalSolo);
         postState();
     }
 
@@ -232,9 +262,29 @@ public final class PlaybackController implements Closeable {
         enqueue(() -> {
             if (engine == 0) return;
             validateParameters(newSemitones, newSpeed);
+            if (semitones == newSemitones && speed == newSpeed) return;
+            if (state == State.PLAYING && output != null) {
+                long played = currentPlayedOutputFrames();
+                anchorSourceFrame = currentSourceFrame(played);
+                anchorOutputFrames = played;
+                anchorSpeed = newSpeed;
+                currentFrame = anchorSourceFrame;
+            } else {
+                anchorSpeed = newSpeed;
+            }
             semitones = newSemitones;
             speed = newSpeed;
-            restartForCommand();
+            if (state == State.PLAYING || state == State.PAUSED) {
+                NativeEngine.setPitchAndSpeed(engine, semitones, speed);
+                if (state == State.PLAYING) {
+                    message = loopEnabled
+                            ? str(R.string.msg_playing_loop_round, "循环中：第 %d 轮", completedRounds + 1)
+                            : str(R.string.msg_playing_status, "播放中：%1$s，%2$s 倍速", formatSemitones(semitones), String.valueOf(speed));
+                }
+                postState();
+            } else {
+                restartForCommand();
+            }
         });
     }
 
@@ -284,6 +334,13 @@ public final class PlaybackController implements Closeable {
 
     void setSilent(boolean silent) {
         this.silent = silent;
+        enqueue(() -> {
+            if (output != null) {
+                try {
+                    output.setVolume(this.silent ? 0.0f : 1.0f);
+                } catch (IllegalStateException ignored) { }
+            }
+        });
     }
 
     private void enqueue(Runnable command) {
@@ -333,9 +390,13 @@ public final class PlaybackController implements Closeable {
         trackId = null;
         accompanimentAvailable = false;
         accompanimentMix = 0.0f;
+        vocalSolo = false;
         sampleRate = 0;
         durationFrames = 0;
         currentFrame = 0;
+        anchorSourceFrame = 0;
+        anchorOutputFrames = 0;
+        anchorSpeed = 1.0;
         loopEnabled = false;
         loopStart = 0; loopEnd = 0; leadFrames = 0; gapMs = 0; targetRounds = 0;
         completedRounds = 0;
@@ -383,6 +444,7 @@ public final class PlaybackController implements Closeable {
         try {
             NativeEngine.attachAccompaniment(engine, file.getAbsolutePath());
             accompanimentAvailable = true;
+            NativeEngine.setVocalSolo(engine, vocalSolo);
             Log.i(TAG, "accompaniment attached " + file.getName());
         } catch (IllegalStateException error) {
             Log.w(TAG, "cannot open accompaniment", error);
@@ -402,13 +464,21 @@ public final class PlaybackController implements Closeable {
             postState();
             return;
         }
-        if (loopEnabled && (completedRounds > 0 || currentFrame >= loopEnd)) {
-            if (targetRounds > 0 && completedRounds >= targetRounds) completedRounds = 0;
+        boolean finishedAllRounds = loopEnabled && targetRounds > 0 && completedRounds >= targetRounds;
+        if (loopEnabled && (finishedAllRounds || state == State.COMPLETE || currentFrame >= loopEnd)) {
+            if (finishedAllRounds || state == State.COMPLETE) completedRounds = 0;
             currentFrame = Math.max(0, loopStart - leadFrames);
-        } else if (currentFrame >= durationFrames) {
-            currentFrame = loopEnabled ? Math.max(0, loopStart - leadFrames) : 0;
+            startSegmentAt(currentFrame, true);
+            return;
         }
-        startSegmentAt(currentFrame, loopEnabled && currentFrame <= loopStart);
+        if (currentFrame >= durationFrames) {
+            currentFrame = loopEnabled ? Math.max(0, loopStart - leadFrames) : 0;
+            startSegmentAt(currentFrame, loopEnabled);
+            return;
+        }
+        boolean countBoundary = loopEnabled
+                && (currentFrame <= loopStart || (state == State.PAUSED && countSegmentOnBoundary));
+        startSegmentAt(currentFrame, countBoundary);
     }
 
     private void pauseOnWorker() {
@@ -438,6 +508,7 @@ public final class PlaybackController implements Closeable {
             loopEnabled = false;
             message = str(R.string.msg_loop_exited_seek, "已跳到循环范围外，循环已退出");
         } else {
+            if (loopEnabled && frame > loopStart) countSegmentOnBoundary = false;
             message = wasPlaying ? str(R.string.msg_seeking, "正在跳转…") : str(R.string.msg_seeked, "已定位");
         }
         if (wasPlaying) startSegmentAt(frame, false);
@@ -448,7 +519,7 @@ public final class PlaybackController implements Closeable {
     }
 
     private void restartForCommand() {
-        if (state == State.WAITING) {
+        if (state == State.WAITING || pausedDuringGap) {
             message = str(R.string.msg_params_next_round, "参数已应用，将在下一轮生效");
             postState();
             return;
@@ -488,6 +559,9 @@ public final class PlaybackController implements Closeable {
                 " semitones=" + semitones + " speed=" + speed);
         generation++;
         writtenFrames = 0;
+        anchorSourceFrame = segmentStart;
+        anchorOutputFrames = 0;
+        anchorSpeed = speed;
         segmentWallStartMs = lastDiagnosticMs = SystemClock.elapsedRealtime();
         countSegmentOnBoundary = countBoundary;
         currentFrame = segmentStart;
@@ -507,6 +581,7 @@ public final class PlaybackController implements Closeable {
         if (accompanimentAvailable && !NativeEngine.hasAccompaniment(engine)) {
             accompanimentAvailable = false;
             accompanimentMix = 0.0f;
+            vocalSolo = false;
             mainHandler.post(() -> listener.onError(str(R.string.msg_accomp_read_failed_orig, "伴奏读取失败，已切回原唱")));
             postState();
         }
@@ -544,12 +619,13 @@ public final class PlaybackController implements Closeable {
         int offset = 0;
         int count = frames * 2;
         int zeroWrites = 0;
-        while (offset < count) {
+        while (offset < count && !closed) {
             int written = output.write(samples, offset, count - offset, AudioTrack.WRITE_BLOCKING);
             if (written == 0 && ++zeroWrites <= 100) {
-                try { Thread.sleep(1); } catch (InterruptedException interrupted) { }
+                try { Thread.sleep(1); } catch (InterruptedException interrupted) { if (closed) return; }
                 continue;
             }
+            if (closed) return;
             if (written <= 0 || written % 2 != 0)
                 throw new IllegalStateException(str(R.string.msg_audio_write_failed, "音频写入失败：%d", written));
             zeroWrites = 0;
@@ -561,15 +637,16 @@ public final class PlaybackController implements Closeable {
     private void finishSegment() {
         long finishingGeneration = generation;
         long deadline = SystemClock.elapsedRealtime() + 5000;
-        while (Integer.toUnsignedLong(output.getPlaybackHeadPosition()) < writtenFrames &&
+        while (!closed && Integer.toUnsignedLong(output.getPlaybackHeadPosition()) < writtenFrames &&
                 SystemClock.elapsedRealtime() < deadline) {
             Runnable command = commands.poll();
             if (command != null) {
                 command.run();
-                if (generation != finishingGeneration || state != State.PLAYING) return;
+                if (closed || generation != finishingGeneration || state != State.PLAYING) return;
             }
-            try { Thread.sleep(10); } catch (InterruptedException ignored) { }
+            try { Thread.sleep(10); } catch (InterruptedException ignored) { if (closed) return; }
         }
+        if (closed) return;
         releaseAudioBufferOnly();
         currentFrame = segmentEnd;
         Log.i(TAG, "segmentComplete generation=" + generation + " rate=" + sampleRate +
@@ -630,17 +707,30 @@ public final class PlaybackController implements Closeable {
         try { output.pause(); output.flush(); } catch (IllegalStateException ignored) { }
     }
 
+    private long currentPlayedOutputFrames() {
+        if (output == null) return 0;
+        if (output.getTimestamp(audioTimestamp)) {
+            long deltaNs = Math.max(0L, Math.min(200_000_000L, System.nanoTime() - audioTimestamp.nanoTime));
+            long deltaFrames = (deltaNs * Math.max(1, sampleRate)) / 1_000_000_000L;
+            return Math.min(writtenFrames, Math.max(0L, audioTimestamp.framePosition + deltaFrames));
+        }
+        return Integer.toUnsignedLong(output.getPlaybackHeadPosition());
+    }
+
+    private long currentSourceFrame(long playedOutputFrames) {
+        long deltaOut = Math.max(0L, playedOutputFrames - anchorOutputFrames);
+        long sourceElapsed = Math.round(deltaOut * anchorSpeed);
+        return Math.min(segmentEnd, anchorSourceFrame + sourceElapsed);
+    }
+
     private void updatePositionFromPlaybackHead() {
         if (output == null || state != State.PLAYING) return;
-        long playedFrames = Integer.toUnsignedLong(output.getPlaybackHeadPosition());
-        long sourceElapsed = Math.round(playedFrames * speed);
-        currentFrame = Math.min(segmentEnd, segmentStart + sourceElapsed);
+        currentFrame = currentSourceFrame(currentPlayedOutputFrames());
     }
 
     private long displayPosition() {
         if (output != null && state == State.PLAYING) {
-            long playedFrames = Integer.toUnsignedLong(output.getPlaybackHeadPosition());
-            return Math.min(segmentEnd, segmentStart + Math.round(playedFrames * speed));
+            return currentSourceFrame(currentPlayedOutputFrames());
         }
         return currentFrame;
     }
@@ -652,7 +742,7 @@ public final class PlaybackController implements Closeable {
         StateSnapshot snapshot = new StateSnapshot(state, displayPosition(), durationFrames,
                 sampleRate, semitones, speed, loopEnabled, loopStart, loopEnd, leadFrames,
                 gapMs, targetRounds, completedRounds, trackId, accompanimentAvailable,
-                accompanimentMix, message);
+                accompanimentMix, vocalSolo, message);
         mainHandler.post(() -> listener.onState(snapshot));
     }
 
@@ -664,6 +754,7 @@ public final class PlaybackController implements Closeable {
         state = State.ERROR;
         accompanimentAvailable = false;
         accompanimentMix = 0.0f;
+        vocalSolo = false;
         message = error.getMessage() == null ? str(R.string.msg_audio_error, "音频错误") : error.getMessage();
         String text = message;
         postState();

@@ -35,7 +35,9 @@ final class VocalModel implements AutoCloseable {
         File model = materialize(context);
         environment = OrtEnvironment.getEnvironment();
         try (OrtSession.SessionOptions options = new OrtSession.SessionOptions()) {
-            options.setIntraOpNumThreads(2);
+            int threads = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
+            options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
+            options.setIntraOpNumThreads(threads);
             options.setInterOpNumThreads(1);
             options.setCPUArenaAllocator(false);
             options.setMemoryPatternOptimization(false);

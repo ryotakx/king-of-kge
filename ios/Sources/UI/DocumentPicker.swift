@@ -1,3 +1,4 @@
+import KareokeCore
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers

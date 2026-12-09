@@ -1,37 +1,10 @@
 import CryptoKit
 import Foundation
 import Darwin
+import KareokeCore
 import Network
 import Observation
 import Security
-
-extension Data {
-    init?(pairingBase64 text: String) {
-        var standard = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        standard.append(String(repeating: "=", count: (4 - standard.count % 4) % 4))
-        self.init(base64Encoded: standard)
-    }
-
-    var pairingBase64: String {
-        base64EncodedString().replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-    }
-}
-
-enum PeerFraming {
-    static func frame(_ payload: Data, type: UInt8? = nil) -> Data {
-        let size = UInt32(payload.count)
-        var frame = type.map { Data([$0]) } ?? Data()
-        frame.append(contentsOf: [UInt8(truncatingIfNeeded: size >> 24), UInt8(truncatingIfNeeded: size >> 16),
-                                  UInt8(truncatingIfNeeded: size >> 8), UInt8(truncatingIfNeeded: size)])
-        frame.append(payload)
-        return frame
-    }
-
-    static func length(_ bytes: some Sequence<UInt8>) -> Int {
-        bytes.reduce(0) { ($0 << 8) | Int($1) }
-    }
-}
 
 /// A sequential connection. Network callbacks and continuation state live on one queue.
 final class PeerConnection: @unchecked Sendable {
@@ -193,7 +166,13 @@ private func lanAddresses() -> [String] {
         var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
         guard getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count),
                           nil, 0, NI_NUMERICHOST) == 0 else { return nil }
-        return host.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+        let ip = host.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+        let octets = ip.split(separator: ".").compactMap { Int($0) }
+        guard octets.count == 4,
+              octets[0] == 10
+                || (octets[0] == 172 && (16...31).contains(octets[1]))
+                || (octets[0] == 192 && octets[1] == 168) else { return nil }
+        return ip
     }
 }
 
@@ -245,6 +224,7 @@ private func lanAddresses() -> [String] {
     @ObservationIgnored private var library: TrackLibrary?
     @ObservationIgnored private var refreshLibrary: (@MainActor () async -> Void)?
     @ObservationIgnored private var disconnectRequested = false
+    @ObservationIgnored var onTransferStateChanged: ((Bool) -> Void)?
     private let queue = DispatchQueue(label: "io.github.ryotakx.kingofkge.macos.device-link")
 
     func showPairing(library: TrackLibrary?, refreshLibrary: @escaping @MainActor () async -> Void) {
@@ -483,6 +463,7 @@ private func lanAddresses() -> [String] {
 
     private func run(_ peer: PeerConnection, device: String) async {
         defer {
+            onTransferStateChanged?(false)
             peer.close()
             if connection === peer {
                 connection = nil
@@ -514,6 +495,7 @@ private func lanAddresses() -> [String] {
                 case .offered(let count):
                     guard let library else { throw LibraryError(L("pairing.err.library_unavailable")) }
                     busy = true
+                    onTransferStateChanged?(true)
                     warnings = []
                     message = L("pairing.status.receiving")
                     let receipt = try await PeerSync.receivePush(on: peer, count: count, device: device, library: library,
@@ -523,11 +505,13 @@ private func lanAddresses() -> [String] {
                     message = L("pairing.summary.received", receipt.received, receipt.skipped)
                     progress = nil
                     busy = sendRequested
+                    if !sendRequested { onTransferStateChanged?(false) }
                     await refreshLibrary?()
                 case .idle:
                     if sendRequested {
                         sendRequested = false
                         guard let library else { throw LibraryError(L("pairing.err.library_unavailable")) }
+                        onTransferStateChanged?(true)
                         warnings = []
                         message = L("pairing.status.sending")
                         let result = try await PeerSync.sendPush(on: peer, device: device, library: library,
@@ -537,6 +521,7 @@ private func lanAddresses() -> [String] {
                         message = L("pairing.summary.sent", result.sent, result.skippedTracks)
                         progress = nil
                         busy = false
+                        onTransferStateChanged?(false)
                     } else {
                         try await Task.sleep(for: .seconds(1))
                     }

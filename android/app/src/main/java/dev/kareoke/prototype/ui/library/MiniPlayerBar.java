@@ -124,7 +124,7 @@ public final class MiniPlayerBar {
             } else if (!hasArtist) {
                 sub.append(context.getString(R.string.mini_player_default_sub));
             }
-            String mixBadge = VocalMixHelper.miniPlayerBadge(context, snapshot.vocalPercent());
+            String mixBadge = VocalMixHelper.miniPlayerBadge(context, snapshot.vocalPercent(), snapshot.vocalSolo);
             if (!mixBadge.isEmpty()) {
                 if (sub.length() > 0) sub.append(" · ");
                 sub.append(mixBadge);

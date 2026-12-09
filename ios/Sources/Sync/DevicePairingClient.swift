@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import KareokeCore
 import Network
 import Observation
 import Security
@@ -80,11 +81,16 @@ struct PairingAddress: Equatable, Sendable {
         }
         for host in hosts {
             let parts = host.split(separator: ".", omittingEmptySubsequences: false)
-            guard parts.count == 4, parts.allSatisfy({ part in
-                guard !part.isEmpty, part.count <= 3, let num = Int(part), (0...255).contains(num) else { return false }
-                return true
-            }) else { throw LibraryError("Invalid IP") }
-            if host.hasPrefix("0.") || host.hasPrefix("127.") || host == "255.255.255.255" {
+            guard parts.count == 4 else { throw LibraryError("Invalid IP") }
+            let nums = parts.compactMap { part -> Int? in
+                guard !part.isEmpty, part.count <= 3, let num = Int(part), (0...255).contains(num) else { return nil }
+                return num
+            }
+            guard nums.count == 4 else { throw LibraryError("Invalid IP") }
+            let isPrivateLan = nums[0] == 10
+                || (nums[0] == 172 && (16...31).contains(nums[1]))
+                || (nums[0] == 192 && nums[1] == 168)
+            if !isPrivateLan {
                 throw LibraryError("Invalid LAN address")
             }
         }
@@ -460,8 +466,9 @@ final class PeerClientConnection: @unchecked Sendable {
                     hosts.insert(preferred, at: 0)
                 }
 
+                var candidateRejected = false
                 for host in hosts {
-                    if Task.isCancelled || disconnectRequested { break candidateLoop }
+                    if Task.isCancelled || disconnectRequested || candidateRejected { break }
                     let conn = allowAnyInterface
                         ? PeerClientConnection(testHost: host, port: address.port, fingerprint: address.fingerprint, queue: queue)
                         : PeerClientConnection(host: host, port: address.port, fingerprint: address.fingerprint, queue: queue)
@@ -485,6 +492,7 @@ final class PeerClientConnection: @unchecked Sendable {
                             throw LibraryError("Invalid Mac greeting JSON")
                         }
                         if status == "rejected" {
+                            candidateRejected = true
                             rejected = true
                             conn.close()
                             if activeConnection === conn { activeConnection = nil }
@@ -517,7 +525,7 @@ final class PeerClientConnection: @unchecked Sendable {
                         conn.close()
                         if activeConnection === conn { activeConnection = nil }
                         setTransferActive(false)
-                        if rejected { break }
+                        if candidateRejected { break }
                         if resumeToken != nil && wasConnected {
                             wasConnected = false
                             sendRequested = false
@@ -528,9 +536,10 @@ final class PeerClientConnection: @unchecked Sendable {
                         }
                     }
                 }
+                if resumeToken != nil { break }
             }
 
-            if rejected {
+            if rejected && resumeToken == nil {
                 let isInitialPinRejection = resumeToken == nil && addresses.first?.isPin == true
                 resetToIdle(message: isInitialPinRejection ? L("pairing.pin_wrong") : L("pairing.ended_rescan"))
                 return
@@ -711,18 +720,7 @@ final class PeerClientConnection: @unchecked Sendable {
                         continue
                     }
                     try await writeControl(["status": "ready", "bytes": asset.bytes, "offset": offset], on: connection)
-                    let handle = try FileHandle(forReadingFrom: fileURL)
-                    defer { try? handle.close() }
-                    try handle.seek(toOffset: offset)
-                    var remaining = asset.bytes - offset
-                    while remaining > 0 {
-                        let count = min(65536, Int(remaining))
-                        guard let chunk = try handle.read(upToCount: count), chunk.count == count else {
-                            throw LibraryError("Asset changed while reading")
-                        }
-                        try await connection.send(PeerFraming.frame(chunk, type: 2), timeout: 30)
-                        remaining -= UInt64(count)
-                    }
+                    try await Self.streamFile(url: fileURL, offset: offset, bytes: asset.bytes, on: connection)
                 }
 
             case "put":
@@ -776,36 +774,11 @@ final class PeerClientConnection: @unchecked Sendable {
         }
 
         message = track.title.isEmpty ? L("pairing.receiving") : "\(L("pairing.receiving")) · \(track.title)"
-        let fm = FileManager.default
-        if !fm.fileExists(atPath: staged.path) {
-            fm.createFile(atPath: staged.path, contents: nil)
+        try await Self.receiveFile(staged: staged, totalBytes: asset.bytes, connection: connection) { readyOffset in
+            try await self.writeControl(["status": "ready", "bytes": asset.bytes, "offset": readyOffset], on: connection)
         }
-        let handle = try FileHandle(forWritingTo: staged)
-        var closeNeeded = true
-        defer { if closeNeeded { try? handle.close() } }
-        var offset = try handle.seekToEnd()
-        if offset > asset.bytes {
-            try handle.truncate(atOffset: 0)
-            try handle.seek(toOffset: 0)
-            offset = 0
-        }
-        try await writeControl(["status": "ready", "bytes": asset.bytes, "offset": offset], on: connection)
 
-        while offset < asset.bytes {
-            let header = try await connection.read(5, timeout: 60)
-            let count = PeerFraming.length(header.dropFirst())
-            guard header.first == 2, count > 0, count <= 65536, UInt64(count) <= asset.bytes - offset else {
-                throw LibraryError("Invalid asset chunk")
-            }
-            let chunk = try await connection.read(count, timeout: 60)
-            try handle.write(contentsOf: chunk)
-            offset += UInt64(chunk.count)
-        }
-        try handle.synchronize()
-        try handle.close()
-        closeNeeded = false
-
-        defer { try? fm.removeItem(at: staged) }
+        defer { try? FileManager.default.removeItem(at: staged) }
         do {
             try await library.publishPeerAsset(staged, track: track, kind: kind, asset: asset)
             await onLibraryChanged?()
@@ -815,6 +788,67 @@ final class PeerClientConnection: @unchecked Sendable {
         } catch {
             try await writeControl(["status": "commit-rejected"], on: connection)
         }
+    }
+
+    nonisolated private static func streamFile(
+        url: URL,
+        offset: UInt64,
+        bytes: UInt64,
+        on connection: PeerClientConnection
+    ) async throws {
+        try await Task.detached(priority: .utility) {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            try handle.seek(toOffset: offset)
+            var remaining = bytes - offset
+            while remaining > 0 {
+                try Task.checkCancellation()
+                let count = min(65536, Int(remaining))
+                guard let chunk = try handle.read(upToCount: count), chunk.count == count else {
+                    throw LibraryError("Asset changed while reading")
+                }
+                try await connection.send(PeerFraming.frame(chunk, type: 2), timeout: 30)
+                remaining -= UInt64(count)
+            }
+        }.value
+    }
+
+    nonisolated private static func receiveFile(
+        staged: URL,
+        totalBytes: UInt64,
+        connection: PeerClientConnection,
+        sendReady: @escaping @Sendable (UInt64) async throws -> Void
+    ) async throws {
+        try await Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            if !fm.fileExists(atPath: staged.path) {
+                fm.createFile(atPath: staged.path, contents: nil)
+            }
+            let handle = try FileHandle(forWritingTo: staged)
+            var closeNeeded = true
+            defer { if closeNeeded { try? handle.close() } }
+            var offset = try handle.seekToEnd()
+            if offset > totalBytes {
+                try handle.truncate(atOffset: 0)
+                try handle.seek(toOffset: 0)
+                offset = 0
+            }
+            try await sendReady(offset)
+            while offset < totalBytes {
+                try Task.checkCancellation()
+                let header = try await connection.read(5, timeout: 60)
+                let count = PeerFraming.length(header.dropFirst())
+                guard header.first == 2, count > 0, count <= 65536, UInt64(count) <= totalBytes - offset else {
+                    throw LibraryError("Invalid asset chunk")
+                }
+                let chunk = try await connection.read(count, timeout: 60)
+                try handle.write(contentsOf: chunk)
+                offset += UInt64(chunk.count)
+            }
+            try handle.synchronize()
+            try handle.close()
+            closeNeeded = false
+        }.value
     }
 
     private func readControl(from connection: PeerClientConnection) async throws -> [String: Any] {

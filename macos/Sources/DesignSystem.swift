@@ -1,4 +1,5 @@
 import AppKit
+import KareokeCore
 import SwiftUI
 
 /// Semantic Morandi color tokens across 6 themes x (light, dark) modes, aligned with Android ThemePalette.
@@ -89,32 +90,6 @@ struct Palette: Equatable {
             opacity: 1.0
         )
     }
-}
-
-func playbackTime(_ seconds: Double) -> String {
-    let clamped = max(0, Int(seconds.isFinite ? seconds : 0))
-    return String(format: "%02d:%02d", clamped / 60, clamped % 60)
-}
-
-func exactTime(_ frames: UInt64, rate: UInt32) -> String {
-    let safeRate = max(1, Double(rate > 0 ? rate : 44_100))
-    let millis = max(0, Int((Double(frames) * 1000.0 / safeRate).rounded()))
-    let minutes = millis / 60_000
-    let seconds = (millis % 60_000) / 1000
-    let centis = (millis % 1000) / 10
-    return String(format: "%02d:%02d.%02d", minutes, seconds, centis)
-}
-
-@MainActor func pitchBadgeText(_ semitones: Double) -> String {
-    let pitch = Int(semitones.rounded())
-    if pitch == 0 { return L("pitch.original") }
-    return pitch > 0 ? L("pitch.up.short", pitch) : L("pitch.down.short", -pitch)
-}
-
-@MainActor func pitchFullText(_ semitones: Double) -> String {
-    let pitch = Int(semitones.rounded())
-    if pitch == 0 { return L("pitch.original") }
-    return pitch > 0 ? L("pitch.up.full", pitch) : L("pitch.down.full", -pitch)
 }
 
 enum TonalVariant {
@@ -295,6 +270,8 @@ struct SegmentedPillControl<Selection: Hashable>: View {
                     Text(item.title)
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .padding(.horizontal, 4)
                         .foregroundStyle(
                             selected
                                 ? (primaryIndicator ? palette.onPrimary : palette.ink)

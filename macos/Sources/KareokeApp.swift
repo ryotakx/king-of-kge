@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import KareokeCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -14,6 +15,7 @@ import UniformTypeIdentifiers
                 .frame(minWidth: 780, minHeight: 580)
                 .task {
                     delegate.workspace = workspace
+                    delegate.flushPendingURLs()
                     await workspace.restore()
                 }
         }
@@ -39,7 +41,24 @@ import UniformTypeIdentifiers
 
 @MainActor private final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var workspace: Workspace?
+    private var pendingOpenURLs: [URL] = []
     private var keyMonitor: Any?
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        if let workspace {
+            workspace.handleIncomingURLs(urls)
+        } else {
+            pendingOpenURLs.append(contentsOf: urls)
+        }
+    }
+
+    func flushPendingURLs() {
+        guard let workspace, !pendingOpenURLs.isEmpty else { return }
+        let urls = pendingOpenURLs
+        pendingOpenURLs.removeAll()
+        workspace.handleIncomingURLs(urls)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -154,6 +173,11 @@ struct WorkspaceView: View {
         .sheet(item: $workspace.deleting) { song in
             DeleteConfirmView(song: song, palette: palette) {
                 workspace.remove(song)
+            }
+        }
+        .sheet(item: $workspace.deletingLyrics) { song in
+            DeleteLyricsConfirmView(song: song, palette: palette) {
+                workspace.deleteLyrics(song)
             }
         }
         .alert(L("alert.unfinished.title"), isPresented: .init(get: { workspace.error != nil || workspace.player.failure != nil }, set: {
@@ -328,6 +352,11 @@ struct SongActions: View {
         Button(L(song.lyrics == nil ? "song.action.import_lyrics" : "song.action.replace_lyrics")) {
             workspace.chooseSidecar(song, lyrics: true)
         }
+        if song.lyrics != nil {
+            Button(L("song.action.delete_lyrics"), role: .destructive) {
+                workspace.deletingLyrics = song
+            }
+        }
         let fetchKind = workspace.manualFetchKind(for: song)
         if fetchKind != .none {
             Button(L(fetchKind == .lyrics ? "song.action.fetch_lyrics" : "song.action.fetch_romaji")) {
@@ -366,6 +395,17 @@ struct SongActionsPopover: View {
             ) {
                 dismissPopover()
                 workspace.chooseSidecar(song, lyrics: true)
+            }
+            if song.lyrics != nil {
+                MorandiMenuRow(
+                    title: L("song.action.delete_lyrics"),
+                    systemImage: "text.badge.minus",
+                    palette: palette,
+                    destructive: true
+                ) {
+                    dismissPopover()
+                    workspace.deletingLyrics = song
+                }
             }
             let fetchKind = workspace.manualFetchKind(for: song)
             if fetchKind != .none {
@@ -441,6 +481,57 @@ private struct DeleteConfirmView: View {
                     .buttonStyle(TonalCapsuleButtonStyle(palette: palette, variant: .neutral, height: 34, horizontalPadding: 14))
                     .keyboardShortcut(.cancelAction)
                 Button(L("delete.confirm")) {
+                    dismiss()
+                    onConfirm()
+                }
+                .buttonStyle(TonalCapsuleButtonStyle(palette: palette, variant: .danger, height: 34, horizontalPadding: 16))
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 420)
+        .foregroundStyle(palette.ink)
+        .tint(palette.primary)
+        .background(palette.bg)
+        .presentationBackground(palette.bg)
+    }
+}
+
+private struct DeleteLyricsConfirmView: View {
+    let song: Song
+    let palette: Palette
+    let onConfirm: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(palette.dangerTint)
+                        .frame(width: 40, height: 40)
+                    Image(systemName: "text.badge.minus")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(palette.danger)
+                }
+                Text(L("delete_lyrics.title"))
+                    .font(.system(size: 18.5, weight: .bold))
+                    .foregroundStyle(palette.ink)
+            }
+
+            MorandiCard(palette: palette, padding: 14) {
+                Text(L("delete_lyrics.message", song.title))
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack {
+                Spacer()
+                Button(L("common.cancel")) { dismiss() }
+                    .buttonStyle(TonalCapsuleButtonStyle(palette: palette, variant: .neutral, height: 34, horizontalPadding: 14))
+                    .keyboardShortcut(.cancelAction)
+                Button(L("common.delete")) {
                     dismiss()
                     onConfirm()
                 }

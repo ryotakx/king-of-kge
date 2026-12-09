@@ -57,6 +57,10 @@ public class DevicePairingTest {
                 "192.168.1.10", "55123", fp, "12345"));
         assertThrows(org.json.JSONException.class, () -> DevicePairing.Address.fromBonjour(
                 "127.0.0.1", "55123", fp, "042918"));
+        assertThrows(org.json.JSONException.class, () -> DevicePairing.Address.fromBonjour(
+                "8.8.8.8", "55123", fp, "042918"));
+        assertThrows(org.json.JSONException.class, () -> DevicePairing.Address.fromBonjour(
+                "169.254.1.1", "55123", fp, "042918"));
     }
 
     @Test public void appUpdaterParsesGitHubReleaseJson() throws Exception {
@@ -66,16 +70,18 @@ public class DevicePairingTest {
                 .put("body", "Notes")
                 .put("assets", new JSONArray()
                         .put(new JSONObject().put("name", "KingOfKge-1.4.0-macos-arm64.dmg").put("size", 1000)
-                                .put("browser_download_url", "https://example.com/mac.dmg"))
+                                .put("browser_download_url", "https://github.com/ryotakx/king-of-kge/releases/download/v1.4.0/mac.dmg"))
                         .put(new JSONObject().put("name", "KingOfKge-1.4.0-android.apk").put("size", 2000)
-                                .put("browser_download_url", "https://example.com/app.apk"))
+                                .put("browser_download_url", "https://github.com/ryotakx/king-of-kge/releases/download/v1.4.0/app.apk"))
+                        .put(new JSONObject().put("name", "evil.apk").put("size", 2000)
+                                .put("browser_download_url", "https://evil.com/app.apk"))
                         .put(new JSONObject().put("name", "SHA256SUMS.txt").put("size", 100)
-                                .put("browser_download_url", "https://example.com/SHA256SUMS.txt")))
+                                .put("browser_download_url", "https://github.com/ryotakx/king-of-kge/releases/download/v1.4.0/SHA256SUMS.txt")))
                 .toString();
         AppUpdater.ReleaseInfo info = AppUpdater.parseReleaseJson(json);
         assertEquals("1.4.0", info.version());
         assertEquals("KingOfKge-1.4.0-android.apk", info.assetName());
-        assertEquals("https://example.com/app.apk", info.assetUrl());
+        assertEquals("https://github.com/ryotakx/king-of-kge/releases/download/v1.4.0/app.apk", info.assetUrl());
         assertEquals(2000L, info.assetSize());
         assertNotNull(info.sha256Url());
     }

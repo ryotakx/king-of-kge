@@ -1,17 +1,7 @@
 import AppKit
 import CryptoKit
+import KareokeCore
 import SwiftUI
-
-struct ReleaseInfo: Equatable, Sendable {
-    let version: String
-    let tag: String
-    let notes: String
-    let htmlURL: URL
-    let assetName: String?
-    let assetURL: URL?
-    let assetSize: Int64
-    let sha256URL: URL?
-}
 
 @MainActor @Observable final class AppUpdater {
     enum State: Equatable {
@@ -25,13 +15,10 @@ struct ReleaseInfo: Equatable, Sendable {
         case failed(String)
     }
 
-    static let latestReleaseURL = URL(string: "https://api.github.com/repos/ryotakx/king-of-kge/releases/latest")!
-    static let fallbackReleasePage = URL(string: "https://github.com/ryotakx/king-of-kge/releases")!
+    static let latestReleaseURL = AppUpdaterCore.latestReleaseURL
+    static let fallbackReleasePage = AppUpdaterCore.fallbackReleasePage
 
-    static var currentVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.5.0"
-    }
+    static var currentVersion: String { AppUpdaterCore.currentVersion }
 
     private(set) var state: State = .idle
     @ObservationIgnored private var activeTask: Task<Void, Never>?
@@ -39,43 +26,15 @@ struct ReleaseInfo: Equatable, Sendable {
     @ObservationIgnored private var downloadTask: URLSessionDownloadTask?
 
     static func isNewerVersion(_ remote: String, than current: String) -> Bool {
-        func parts(_ raw: String) -> [Int] {
-            var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if s.lowercased().hasPrefix("v") { s.removeFirst() }
-            if let cut = s.firstIndex(where: { $0 == "-" || $0 == "+" }) {
-                s = String(s[..<cut])
-            }
-            return s.split(separator: ".").map { Int($0) ?? 0 }
-        }
-        let r = parts(remote)
-        let c = parts(current)
-        let count = max(r.count, c.count)
-        for i in 0..<count {
-            let rv = i < r.count ? r[i] : 0
-            let cv = i < c.count ? c[i] : 0
-            if rv != cv { return rv > cv }
-        }
-        return false
+        AppUpdaterCore.isNewerVersion(remote, than: current)
+    }
+
+    nonisolated static func isTrustedGithubURL(_ url: URL) -> Bool {
+        AppUpdaterCore.isTrustedGithubURL(url)
     }
 
     static func parseSha256Sum(_ text: String, filename: String) -> String? {
-        let target = URL(fileURLWithPath: filename).lastPathComponent
-        for rawLine in text.split(whereSeparator: \.isNewline) {
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !line.isEmpty else { continue }
-            let fields = line.split(maxSplits: 1, omittingEmptySubsequences: true, whereSeparator: { $0 == " " || $0 == "\t" })
-            guard fields.count == 2 else { continue }
-            let digest = String(fields[0]).lowercased()
-            var file = String(fields[1]).trimmingCharacters(in: .whitespacesAndNewlines)
-            if file.hasPrefix("*") { file.removeFirst() }
-            let base = URL(fileURLWithPath: file).lastPathComponent
-            if (file == target || base == target),
-               digest.count == 64,
-               digest.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) }) {
-                return digest
-            }
-        }
-        return nil
+        AppUpdaterCore.parseSha256Sum(text, filename: filename)
     }
 
     func checkForUpdates() {
@@ -119,7 +78,7 @@ struct ReleaseInfo: Equatable, Sendable {
 
     func downloadAndOpen(_ info: ReleaseInfo) {
         guard let assetURL = info.assetURL, let assetName = info.assetName,
-              assetURL.scheme?.lowercased() == "https" else {
+              Self.isTrustedGithubURL(assetURL) else {
             openInBrowser(info.htmlURL)
             return
         }
@@ -128,6 +87,9 @@ struct ReleaseInfo: Equatable, Sendable {
         activeTask = Task { [weak self] in
             guard let self else { return }
             do {
+                guard let shaURL = info.sha256URL, Self.isTrustedGithubURL(shaURL) else {
+                    throw LibraryError(L("update.err.checksum"))
+                }
                 let caches = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
                 let updatesDir = caches.appendingPathComponent("KareokeUpdates", isDirectory: true)
                 try? FileManager.default.createDirectory(at: updatesDir, withIntermediateDirectories: true)
@@ -146,23 +108,26 @@ struct ReleaseInfo: Equatable, Sendable {
                 }
                 try Task.checkCancellation()
 
-                if let shaURL = info.sha256URL, shaURL.scheme?.lowercased() == "https" {
-                    state = .verifying(info)
-                    var req = URLRequest(url: shaURL)
-                    req.timeoutInterval = 15
-                    req.setValue("KingOfKge/\(Self.currentVersion)", forHTTPHeaderField: "User-Agent")
-                    let (shaData, shaResp) = try await URLSession.shared.data(for: req)
-                    if let http = shaResp as? HTTPURLResponse, (200...299).contains(http.statusCode),
-                       let text = String(data: shaData, encoding: .utf8),
-                       let expected = Self.parseSha256Sum(text, filename: safeName) {
-                        let actual = try await Task.detached(priority: .utility) {
-                            try Self.sha256Hex(of: partURL)
-                        }.value
-                        guard actual == expected else {
-                            try? FileManager.default.removeItem(at: partURL)
-                            throw LibraryError(L("update.err.checksum"))
-                        }
-                    }
+                state = .verifying(info)
+                var req = URLRequest(url: shaURL)
+                req.timeoutInterval = 15
+                req.setValue("KingOfKge/\(Self.currentVersion)", forHTTPHeaderField: "User-Agent")
+                let (shaData, shaResp) = try await URLSession.shared.data(for: req)
+                guard let http = shaResp as? HTTPURLResponse,
+                      (200...299).contains(http.statusCode),
+                      let responseURL = http.url, Self.isTrustedGithubURL(responseURL),
+                      shaData.count <= 2 * 1024 * 1024,
+                      let text = String(data: shaData, encoding: .utf8),
+                      let expected = Self.parseSha256Sum(text, filename: safeName) else {
+                    try? FileManager.default.removeItem(at: partURL)
+                    throw LibraryError(L("update.err.checksum"))
+                }
+                let actual = try await Task.detached(priority: .utility) {
+                    try Self.sha256Hex(of: partURL)
+                }.value
+                guard actual == expected else {
+                    try? FileManager.default.removeItem(at: partURL)
+                    throw LibraryError(L("update.err.checksum"))
                 }
                 try Task.checkCancellation()
 
@@ -196,6 +161,11 @@ struct ReleaseInfo: Equatable, Sendable {
 
     private func downloadFile(from url: URL, to destination: URL, expectedTotal: Int64,
                               onProgress: @escaping @MainActor (Int64, Int64) -> Void) async throws {
+        defer {
+            downloadSession?.finishTasksAndInvalidate()
+            downloadSession = nil
+            downloadTask = nil
+        }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let delegate = DMGDownloadDelegate(
@@ -225,60 +195,14 @@ struct ReleaseInfo: Equatable, Sendable {
                 self.downloadSession?.invalidateAndCancel()
             }
         }
-        downloadSession?.finishTasksAndInvalidate()
-        downloadSession = nil
-        downloadTask = nil
     }
 
     private nonisolated static func sha256Hex(of fileURL: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: fileURL)
-        defer { try? handle.close() }
-        var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 64 * 1024), !chunk.isEmpty {
-            hasher.update(data: chunk)
-        }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        try AppUpdaterCore.sha256Hex(of: fileURL)
     }
 
     static func parseReleasePayload(_ data: Data) throws -> ReleaseInfo {
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let tag = json["tag_name"] as? String else {
-            throw LibraryError(L("update.err.invalid_response"))
-        }
-        let version = tag.lowercased().hasPrefix("v") ? String(tag.dropFirst()) : tag
-        let notes = (json["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let htmlString = json["html_url"] as? String ?? ""
-        let htmlURL = (URL(string: htmlString).flatMap { $0.scheme?.lowercased() == "https" ? $0 : nil }) ?? Self.fallbackReleasePage
-
-        var dmgName: String?
-        var dmgURL: URL?
-        var dmgSize: Int64 = 0
-        var shaURL: URL?
-
-        if let assets = json["assets"] as? [[String: Any]] {
-            for asset in assets {
-                guard let name = asset["name"] as? String,
-                      let rawURL = asset["browser_download_url"] as? String,
-                      let url = URL(string: rawURL), url.scheme?.lowercased() == "https" else { continue }
-                if name == "SHA256SUMS.txt" {
-                    shaURL = url
-                } else if name.lowercased().hasSuffix(".dmg") && (dmgURL == nil || name.lowercased().contains("macos")) {
-                    dmgName = name
-                    dmgURL = url
-                    dmgSize = (asset["size"] as? NSNumber)?.int64Value ?? 0
-                }
-            }
-        }
-        return ReleaseInfo(
-            version: version,
-            tag: tag,
-            notes: notes,
-            htmlURL: htmlURL,
-            assetName: dmgName,
-            assetURL: dmgURL,
-            assetSize: dmgSize,
-            sha256URL: shaURL
-        )
+        try AppUpdaterCore.parseReleasePayload(data, assetExtension: ".dmg", preferredKeyword: "macos")
     }
 }
 
@@ -305,6 +229,20 @@ private final class DMGDownloadDelegate: NSObject, URLSessionDownloadDelegate, @
         lastUpdate = now
         let total = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : expectedTotal
         onProgress(totalBytesWritten, total)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        if let url = request.url, AppUpdater.isTrustedGithubURL(url) {
+            completionHandler(request)
+        } else {
+            completionHandler(nil)
+            finish(.failure(NSError(domain: "AppUpdater", code: NSURLErrorBadURL,
+                                    userInfo: [NSLocalizedDescriptionKey: "Untrusted update redirect"])))
+            task.cancel()
+        }
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {

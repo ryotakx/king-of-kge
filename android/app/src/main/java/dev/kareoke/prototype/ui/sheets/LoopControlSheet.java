@@ -272,6 +272,7 @@ public final class LoopControlSheet {
         body.addView(primaryBtn, ctaLp);
 
         dialog = BottomSheetHelper.create(context, palette, body, 0.38f);
+        dialog.setOnDismissListener(d -> handler.removeCallbacksAndMessages(null));
         syncBoundsUi();
         syncChips();
     }

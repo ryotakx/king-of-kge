@@ -295,3 +295,66 @@
 "lyrics.fetch.not_found" = "未找到匹配的歌词";
 "lyrics.fetch.romaji_not_found" = "未找到可用的罗马音";
 "lyrics.fetch.network_error" = "网络连接失败，请稍后重试";
+
+"mix.vocal_solo" = "纯人声";
+"mix.readout.vocal_solo" = "纯人声示范（反向抵消伴奏）";
+"mix.toast.vocal_solo" = "已切至纯人声示范";
+
+"song.action.delete_lyrics" = "删除当前歌词";
+"delete_lyrics.title" = "删除歌词";
+"delete_lyrics.message" = "将移除“%@”当前的歌词及已缓存的罗马音，不会删除原曲或伴奏文件。";
+"lyrics.deleted" = "已删除当前歌词";
+
+"track.untitled" = "未命名曲目";
+"playback.err.interrupted" = "音频读取中断。";
+
+"peersync.kind.audio" = "原曲";
+"peersync.kind.lyrics" = "歌词";
+"peersync.kind.accompaniment" = "伴奏";
+"peersync.kind.romaji" = "罗马音";
+
+"err.db.open" = "无法打开本机曲库。";
+"err.db.init" = "无法初始化本机曲库。";
+"err.db.access" = "无法访问本机曲库。";
+"err.db.read" = "无法读取本机曲库。";
+"err.db.write" = "曲库写入失败，请检查磁盘空间。";
+"err.db.delete" = "无法移除本机曲目。";
+"err.lyrics.too_large" = "歌词文件超过 2 MiB。";
+"err.lyrics.unreadable" = "歌词为空或编码无法识别。";
+"err.lyrics.conflict" = "与已有歌词不同，已保留曲库版本。";
+"err.folder.unreadable" = "无法读取目录，请重新关联。";
+"err.file.unexpected_eof" = "文件提前结束。";
+"err.file.changed_comparing" = "文件在比较期间发生变化。";
+"err.file.modifying" = "文件仍在修改，请稍后重试。";
+"err.file.unreadable" = "文件不可读取或为空。";
+"err.file.size_limit" = "文件超过导入大小限制。";
+"err.flac.invalid_header" = "FLAC 文件头无效。";
+"err.flac.incomplete" = "FLAC 音频数据不完整。";
+"err.ncm.unsupported" = "不是受支持的 NCM 文件。";
+"err.ncm.invalid_key_length" = "NCM 密钥长度无效。";
+"err.ncm.invalid_key" = "NCM 密钥无效。";
+"err.ncm.invalid_artwork" = "NCM 封面长度无效。";
+"err.ncm.incomplete_audio" = "NCM 音频不完整。";
+"err.ncm.header_too_large" = "NCM 头部过大。";
+"err.temp.create_failed" = "无法创建导入临时文件。";
+"err.audio.too_large" = "音频超过 100 MiB。";
+"err.audio.unsupported_format" = "不支持此音频格式。";
+"err.audio.decode_specs" = "仅支持 MP3 或 AAC-LC，采样率须为 22.05–192 kHz、1–2 声道。";
+"err.audio.decode_limit" = "音频解码缓存超过 1 GiB。";
+"err.audio.decode_empty" = "音频解码结果为空。";
+"err.audio.decode_original" = "无法解码原曲。";
+"err.audio.corrupt" = "音频数据损坏或尚未下载完成。";
+"err.accomp.missing_model" = "安装包缺少伴奏模型。";
+"err.accomp.failed" = "伴奏生成失败。\n%@";
+"err.accomp.invalid_flac" = "伴奏必须是有效的 FLAC，且采样率、声道与总帧数须匹配原曲。";
+"err.track.removed" = "曲目已移除。";
+"err.track.empty_title" = "歌名不能为空。";
+"err.library.too_many_tracks" = "曲目数量过多。";
+"err.library.checksum_mismatch" = "曲库内的副本校验失败。";
+"err.import.accomp_from_menu" = "请从曲目菜单导入伴奏。";
+"err.import.select_audio_first" = "请先选择原曲音频，或从歌曲操作菜单导入歌词。";
+"err.playback.ring_open" = "无法分配播放缓冲区。";
+"err.playback.open_audio" = "无法读取此曲目的音频。";
+"err.playback.open_accompaniment" = "无法读取此曲目的伴奏。";
+"err.playback.configure" = "无法设置播放区间。";
+"err.playback.read_data" = "读取音频数据失败。";

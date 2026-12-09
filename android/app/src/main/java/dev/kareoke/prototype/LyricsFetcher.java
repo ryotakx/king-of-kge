@@ -92,7 +92,7 @@ public final class LyricsFetcher {
         }
 
         boolean isBlockedOrServerError() {
-            return transportError || status == 403 || status == 429 || status >= 500;
+            return transportError || status == 403 || status == 406 || status == 429 || status >= 500;
         }
     }
 
@@ -400,7 +400,7 @@ public final class LyricsFetcher {
         try {
             JSONObject root = new JSONObject(reply.body);
             int code = root.optInt("code", 200);
-            if (code == 406 || code == 429 || code >= 500) throw new BlockedException();
+            if (code == -460 || code == 406 || code == 429 || code >= 500) throw new BlockedException();
             JSONObject result = root.optJSONObject("result");
             JSONArray songs = result == null ? null : result.optJSONArray("songs");
             if (songs == null) return out;
@@ -422,7 +422,7 @@ public final class LyricsFetcher {
         try {
             JSONObject root = new JSONObject(reply.body);
             int code = root.optInt("code", 200);
-            if (code == 406 || code == 429 || code >= 500) throw new BlockedException();
+            if (code == -460 || code == 406 || code == 429 || code >= 500) throw new BlockedException();
             return root;
         } catch (JSONException ignored) {
             return null;
@@ -482,30 +482,42 @@ public final class LyricsFetcher {
     }
 
     private static HttpReply httpGet(String rawUrl, String userAgent, String referer) {
-        HttpURLConnection conn = null;
-        try {
-            URL url = new URL(rawUrl);
-            if (!"https".equalsIgnoreCase(url.getProtocol())) {
-                return new HttpReply(0, "", true);
-            }
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("GET");
-            conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(TIMEOUT_MS);
-            conn.setReadTimeout(TIMEOUT_MS);
-            conn.setRequestProperty("Accept", "application/json");
-            conn.setRequestProperty("User-Agent", userAgent);
-            if (referer != null) conn.setRequestProperty("Referer", referer);
+        String currentUrl = rawUrl;
+        for (int hop = 0; hop < 3; hop++) {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(currentUrl);
+                if (!"https".equalsIgnoreCase(url.getProtocol())) {
+                    return new HttpReply(0, "", true);
+                }
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(TIMEOUT_MS);
+                conn.setReadTimeout(TIMEOUT_MS);
+                conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("User-Agent", userAgent);
+                if (referer != null) conn.setRequestProperty("Referer", referer);
 
-            int status = conn.getResponseCode();
-            InputStream stream = status >= 200 && status < 300 ? conn.getInputStream() : conn.getErrorStream();
-            String body = stream == null ? "" : readLimitedUtf8(stream);
-            return new HttpReply(status, body, false);
-        } catch (IOException e) {
-            return new HttpReply(0, "", true);
-        } finally {
-            if (conn != null) conn.disconnect();
+                int status = conn.getResponseCode();
+                if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                    String location = conn.getHeaderField("Location");
+                    if (location == null || location.isEmpty()) return new HttpReply(status, "", true);
+                    URL next = new URL(url, location);
+                    if (!"https".equalsIgnoreCase(next.getProtocol())) return new HttpReply(0, "", true);
+                    currentUrl = next.toString();
+                    continue;
+                }
+                InputStream stream = status >= 200 && status < 300 ? conn.getInputStream() : conn.getErrorStream();
+                String body = stream == null ? "" : readLimitedUtf8(stream);
+                return new HttpReply(status, body, false);
+            } catch (IOException e) {
+                return new HttpReply(0, "", true);
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
         }
+        return new HttpReply(0, "", true);
     }
 
     private static String readLimitedUtf8(InputStream input) throws IOException {

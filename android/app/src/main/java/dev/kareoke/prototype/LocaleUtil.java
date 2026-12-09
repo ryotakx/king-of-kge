@@ -2,6 +2,7 @@ package dev.kareoke.prototype;
 
 import android.content.Context;
 import android.content.res.Configuration;
+import androidx.annotation.StringRes;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.os.LocaleListCompat;
 import java.util.Locale;
@@ -10,7 +11,21 @@ import java.util.Locale;
  * Resolves the user-selected app locale for Services and background helpers.
  */
 public final class LocaleUtil {
+    private static volatile Context appContext;
+
     private LocaleUtil() {}
+
+    public static void init(Context context) {
+        if (context != null) appContext = context.getApplicationContext();
+    }
+
+    public static String appStr(@StringRes int resId, String fallback, Object... args) {
+        Context ctx = appContext;
+        if (ctx != null) {
+            return localized(ctx).getString(resId, args);
+        }
+        return args.length == 0 ? fallback : String.format(Locale.US, fallback, args);
+    }
 
     public static boolean isEnglish(Context context) {
         LocaleListCompat appLocales = AppCompatDelegate.getApplicationLocales();

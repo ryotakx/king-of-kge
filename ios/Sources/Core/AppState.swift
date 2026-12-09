@@ -1,4 +1,5 @@
 import Foundation
+import KareokeCore
 import Observation
 import UIKit
 
@@ -24,6 +25,7 @@ enum ActiveSheet: Identifiable {
     case trackActions(Song)
     case rename(Song)
     case deleteConfirm(Song)
+    case deleteLyricsConfirm(Song)
     case devicePairing
     case browserTransfer
 
@@ -34,6 +36,7 @@ enum ActiveSheet: Identifiable {
         case .trackActions(let s): return "trackActions-\(s.id)"
         case .rename(let s): return "rename-\(s.id)"
         case .deleteConfirm(let s): return "deleteConfirm-\(s.id)"
+        case .deleteLyricsConfirm(let s): return "deleteLyrics-\(s.id)"
         case .devicePairing: return "devicePairing"
         case .browserTransfer: return "browserTransfer"
         }
@@ -358,6 +361,13 @@ enum FilePickerTarget: Identifiable {
         change { try await $0.changeLyricsOffset(song.id, by: amount) }
     }
 
+    func deleteLyrics(_ song: Song) {
+        change { try await $0.deleteLyrics(song.id) } onDone: { [weak self] in
+            self?.romajiRevision += 1
+            self?.showToast(L("lyrics.deleted"))
+        }
+    }
+
     func refreshAfterBrowserImport(importedSongIDs: [String] = []) async {
         await refresh()
         if currentSong == nil, let song = preferredSong {
@@ -502,14 +512,11 @@ enum FilePickerTarget: Identifiable {
             do {
                 let track = try await library.prepare(song.id)
                 try Task.checkCancellation()
-                let worker = Task.detached(priority: .utility) { [weak self] in
-                    try generateAccompaniment(track, at: output) { value in
-                        Task { @MainActor [weak self] in
-                            if self?.generating == song.id { self?.generationProgress = value }
-                        }
+                try await generateAccompanimentAsync(track, at: output) { [weak self] value in
+                    Task { @MainActor [weak self] in
+                        if self?.generating == song.id { self?.generationProgress = value }
                     }
                 }
-                try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 try Task.checkCancellation()
                 try await library.publishGenerated(output, for: song.id)
                 await refresh()
@@ -523,17 +530,6 @@ enum FilePickerTarget: Identifiable {
     }
 }
 
-struct ReleaseInfo: Equatable, Sendable {
-    let version: String
-    let tag: String
-    let notes: String
-    let htmlURL: URL
-    let assetName: String?
-    let assetURL: URL?
-    let assetSize: Int64
-    let sha256URL: URL?
-}
-
 @MainActor @Observable final class AppUpdater {
     enum State: Equatable {
         case idle
@@ -543,96 +539,28 @@ struct ReleaseInfo: Equatable, Sendable {
         case failed(String)
     }
 
-    static let latestReleaseURL = URL(string: "https://api.github.com/repos/ryotakx/king-of-kge/releases/latest")!
-    static let fallbackReleasePage = URL(string: "https://github.com/ryotakx/king-of-kge/releases")!
+    static let latestReleaseURL = AppUpdaterCore.latestReleaseURL
+    static let fallbackReleasePage = AppUpdaterCore.fallbackReleasePage
 
-    static var currentVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.5.0"
-    }
+    static var currentVersion: String { AppUpdaterCore.currentVersion }
 
     private(set) var state: State = .idle
     @ObservationIgnored private var activeTask: Task<Void, Never>?
 
+    nonisolated static func isTrustedGithubURL(_ url: URL) -> Bool {
+        AppUpdaterCore.isTrustedGithubURL(url)
+    }
+
     nonisolated static func isNewerVersion(_ remote: String, than current: String) -> Bool {
-        func parts(_ raw: String) -> [Int] {
-            var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if s.lowercased().hasPrefix("v") { s.removeFirst() }
-            if let cut = s.firstIndex(where: { $0 == "-" || $0 == "+" }) {
-                s = String(s[..<cut])
-            }
-            return s.split(separator: ".").map { Int($0) ?? 0 }
-        }
-        let r = parts(remote)
-        let c = parts(current)
-        let count = max(r.count, c.count)
-        for i in 0..<count {
-            let rv = i < r.count ? r[i] : 0
-            let cv = i < c.count ? c[i] : 0
-            if rv != cv { return rv > cv }
-        }
-        return false
+        AppUpdaterCore.isNewerVersion(remote, than: current)
     }
 
     nonisolated static func parseSha256Sum(_ text: String, filename: String) -> String? {
-        let target = URL(fileURLWithPath: filename).lastPathComponent
-        for rawLine in text.split(whereSeparator: \.isNewline) {
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !line.isEmpty else { continue }
-            let fields = line.split(maxSplits: 1, omittingEmptySubsequences: true, whereSeparator: { $0 == " " || $0 == "\t" })
-            guard fields.count == 2 else { continue }
-            let digest = String(fields[0]).lowercased()
-            var file = String(fields[1]).trimmingCharacters(in: .whitespacesAndNewlines)
-            if file.hasPrefix("*") { file.removeFirst() }
-            let base = URL(fileURLWithPath: file).lastPathComponent
-            if (file == target || base == target),
-               digest.count == 64,
-               digest.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) }) {
-                return digest
-            }
-        }
-        return nil
+        AppUpdaterCore.parseSha256Sum(text, filename: filename)
     }
 
     nonisolated static func parseReleasePayload(_ data: Data) throws -> ReleaseInfo {
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let tag = json["tag_name"] as? String else {
-            throw LibraryError(LBG("update.err.invalid_response"))
-        }
-        let version = tag.lowercased().hasPrefix("v") ? String(tag.dropFirst()) : tag
-        let notes = (json["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let htmlString = json["html_url"] as? String ?? ""
-        let htmlURL = (URL(string: htmlString).flatMap { $0.scheme?.lowercased() == "https" ? $0 : nil }) ?? Self.fallbackReleasePage
-
-        var ipaName: String?
-        var ipaURL: URL?
-        var ipaSize: Int64 = 0
-        var shaURL: URL?
-
-        if let assets = json["assets"] as? [[String: Any]] {
-            for asset in assets {
-                guard let name = asset["name"] as? String,
-                      let rawURL = asset["browser_download_url"] as? String,
-                      let url = URL(string: rawURL), url.scheme?.lowercased() == "https" else { continue }
-                if name == "SHA256SUMS.txt" {
-                    shaURL = url
-                } else if name.lowercased().hasSuffix(".ipa") && (ipaURL == nil || name.lowercased().contains("ios")) {
-                    ipaName = name
-                    ipaURL = url
-                    ipaSize = (asset["size"] as? NSNumber)?.int64Value ?? 0
-                }
-            }
-        }
-        return ReleaseInfo(
-            version: version,
-            tag: tag,
-            notes: notes,
-            htmlURL: htmlURL,
-            assetName: ipaName,
-            assetURL: ipaURL,
-            assetSize: ipaSize,
-            sha256URL: shaURL
-        )
+        try AppUpdaterCore.parseReleasePayload(data, assetExtension: ".ipa", preferredKeyword: "ios")
     }
 
     func checkForUpdates() {

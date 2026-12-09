@@ -20,12 +20,12 @@ public class PerTrackPracticeTest {
         TrackEntity ta=new TrackEntity(a,a,"A","A",null,"tracks/a.flac","flac",44100,2,500000,10,1);
         TrackEntity tb=new TrackEntity(b,b,"B","B",null,"tracks/b.flac","flac",44100,2,500000,10,2);
         dao.insertTrack(ta); dao.insertTrack(tb);
-        dao.putPracticeState(new PracticeStateEntity(1,a,null,0,0,1,false,0,0,0,0,0,1));
+        dao.putPracticeState(new PracticeStateEntity(1,a,0,0,1,false,0,0,0,0,0,1));
         LibraryRepository repo=new LibraryRepository(context);
         try {
-            repo.savePracticeState(ta,33000,-3,0.85,true,22050,88200,4410,250,0,0.70,null);
+            repo.savePracticeState(ta,33000,-3,0.85,true,22050,88200,4410,250,0,0.70,true);
             select(repo,b);
-            repo.savePracticeState(tb,7000,2,1.1,false,10000,50000,0,0,0,1.0,null);
+            repo.savePracticeState(tb,7000,2,1.1,false,10000,50000,0,0,0,1.0,false);
             LibraryRepository.CurrentTrack result=select(repo,a);
             assertEquals(-3.0,result.state.semitones,0.0001);
             assertEquals(0.85,result.state.speed,0.0001);
@@ -33,12 +33,14 @@ public class PerTrackPracticeTest {
             assertEquals(22050,result.state.loopStartFrame);
             assertEquals(88200,result.state.loopEndFrame);
             assertEquals(0.70,result.state.accompanimentMix,0.0001);
+            assertTrue(result.state.vocalSolo);
             result=select(repo,b);
             assertEquals(2.0,result.state.semitones,0.0001);
             assertEquals(1.1,result.state.speed,0.0001);
             assertFalse(result.state.loopEnabled);
             assertEquals(50000,result.state.loopEndFrame);
             assertEquals(1.0,result.state.accompanimentMix,0.0001);
+            assertFalse(result.state.vocalSolo);
         } finally { repo.close(); dao.deleteTrack(a); dao.deleteTrack(b); }
     }
     @Test public void phoneImportPreservesExistingSyncedLyrics() throws Exception {

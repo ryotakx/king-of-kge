@@ -1,5 +1,5 @@
-#ifndef KAREOKE_IOS_AUDIO_BRIDGE_H
-#define KAREOKE_IOS_AUDIO_BRIDGE_H
+#ifndef KAREOKE_AUDIO_BRIDGE_H
+#define KAREOKE_AUDIO_BRIDGE_H
 
 #include <AudioToolbox/AudioToolbox.h>
 #include <stdbool.h>
@@ -24,6 +24,8 @@ bool kAudioValidate(KAudioEngine* audio);
 bool kAudioValidateCompanion(const char* path, KAudioInfo info);
 bool kAudioAttach(KAudioEngine* audio, const char* path);
 void kAudioSetMix(KAudioEngine* audio, float mix);
+void kAudioSetVocalSolo(KAudioEngine* audio, bool enabled);
+bool kAudioSetPitchAndSpeed(KAudioEngine* audio, double pitch, double speed);
 bool kAudioConfigure(KAudioEngine* audio, uint64_t start, uint64_t end,
                      double pitch, double speed);
 int kAudioRender(KAudioEngine* audio, float stereo[1024]);
@@ -36,9 +38,9 @@ bool kAudioRingIsEmpty(const KAudioRing* ring);
 void kAudioRingConsume(KAudioRing* ring, AudioBufferList* output, uint32_t frames);
 
 typedef bool (*KDemucsProgress)(uint64_t completed, uint64_t total, void* context);
-bool kAudioGenerateAccompaniment(const char* model, const char* original,
-                                  const char* destination, KDemucsProgress progress, void* context,
-                                  char* error, uint32_t errorCapacity);
+bool kAudioGenerateAccompaniment(const char* runtime, const char* model, const char* original,
+                                 const char* destination, KDemucsProgress progress, void* context,
+                                 char* error, uint32_t errorCapacity);
 
 #ifdef __cplusplus
 }

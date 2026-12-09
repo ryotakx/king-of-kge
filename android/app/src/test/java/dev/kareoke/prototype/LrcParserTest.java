@@ -23,6 +23,14 @@ public final class LrcParserTest {
         assertEquals(750, lines.get(0).timeMs);
     }
 
+    @Test public void preservesTextBeforeTrailingAndInlineTags() {
+        List<LrcParser.Line> lines = LrcParser.parse(
+                "[00:01.50]Hello [00:02.00]<00:02.50>world [00:03.00]\n");
+        assertEquals(1, lines.size());
+        assertEquals(1500, lines.get(0).timeMs);
+        assertEquals("Hello world", lines.get(0).text);
+    }
+
     @Test public void appliesManualOffsetWithoutChangingText() {
         List<LrcParser.Line> shifted =
                 LrcParser.shift(LrcParser.parse("[00:01.00]line"), 100);

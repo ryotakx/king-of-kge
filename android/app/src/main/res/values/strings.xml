@@ -375,4 +375,82 @@
     <string name="msg_auto_lyrics_not_found">未找到匹配的歌词</string>
     <string name="msg_auto_romaji_not_found">未找到可用的罗马音</string>
     <string name="msg_auto_fetch_network_error">网络连接失败，请稍后重试</string>
+
+    <string name="vocal_mix_solo">纯人声</string>
+    <string name="vocal_mix_toast_solo">已切至纯人声示范</string>
+    <string name="vocal_mix_readout_solo">纯人声示范（抵消伴奏）</string>
+
+    <string name="track_menu_delete_lyrics">删除当前歌词</string>
+    <string name="delete_lyrics_confirm_title">删除当前歌词？</string>
+    <string name="delete_lyrics_confirm_msg">将清除《%1$s》的当前歌词和罗马音，歌曲音频保留。</string>
+    <string name="msg_lyrics_deleted">已删除当前歌词</string>
+    <string name="err_lyrics_delete_failed">删除歌词失败：%1$s</string>
+
+    <string name="track_menu_import_accomp">导入伴奏 (FLAC)</string>
+    <string name="track_menu_generate_accomp">生成伴奏</string>
+    <string name="msg_importing_accomp">正在校验并导入伴奏…</string>
+    <string name="msg_accomp_imported">已导入伴奏</string>
+    <string name="err_accomp_import_failed">伴奏导入失败：%1$s</string>
+    <string name="msg_accomp_queued">已安排生成「%1$s」伴奏</string>
+
+    <string name="usb_channel_name">USB 歌曲导入</string>
+    <string name="usb_notif_title">正在通过 USB 接收歌曲</string>
+    <string name="usb_notif_text">电脑连接完成后会自动结束</string>
+
+    <string name="track_untitled">未命名曲目</string>
+    <string name="err_ncm_header_too_large">NCM 头部过大</string>
+    <string name="err_ncm_unsupported">不是支持的 NCM 文件</string>
+    <string name="err_ncm_invalid_key_length">NCM 密钥长度无效</string>
+    <string name="err_ncm_invalid_key">NCM 密钥无效</string>
+    <string name="err_ncm_invalid_artwork">NCM 图片长度无效</string>
+    <string name="err_ncm_canceled">导入已取消</string>
+    <string name="err_audio_exceeds_100mb">音频超过 100 MiB</string>
+    <string name="err_ncm_incomplete">NCM 音频不完整</string>
+
+    <string name="err_cache_dir_failed">无法创建解码缓存目录</string>
+    <string name="err_decode_mismatch">解码输出格式不一致</string>
+    <string name="err_unsupported_audio_format">不支持的文件格式，仅支持 FLAC、MP3、AAC-LC/M4A 和 PCM WAV</string>
+    <string name="err_no_decodable_track">文件中没有可解码的音频轨道</string>
+    <string name="err_decoder_input_empty">解码器输入缓冲为空</string>
+    <string name="err_decode_timeout">音频解码超时</string>
+    <string name="err_codec_unsupported_fmt">音频编码或容器不受支持：%1$s</string>
+    <string name="err_decode_failed_fmt">音频解码失败：%1$s</string>
+    <string name="err_no_audio_track">文件中没有音频轨道</string>
+    <string name="err_audio_invalid_format">音频格式无效</string>
+    <string name="err_channels_unsupported">仅支持单声道或双声道音频</string>
+    <string name="err_pcm_unsupported_fmt">不支持的 PCM 采样格式：%1$d</string>
+    <string name="err_decoded_exceeds_limit">解码后的音频超过内部缓存上限</string>
+    <string name="err_decoder_no_output">解码器没有输出音频格式</string>
+
+    <string name="err_repo_no_pending_audio">没有待导入的音频</string>
+    <string name="err_repo_accomp_from_pc">这是伴奏文件，请从曲目菜单导入或与原曲一起导入</string>
+    <string name="err_repo_kim_from_pc">这是 Kim 伴奏，请从曲目菜单导入或与原曲一起从电脑导入</string>
+    <string name="err_repo_peer_identity_mismatch">原曲身份与清单不符</string>
+    <string name="err_repo_create_library_dir">无法创建曲库目录</string>
+    <string name="err_repo_copy_verify_failed">曲库副本校验失败</string>
+    <string name="err_repo_register_track_failed">无法登记曲目信息</string>
+    <string name="err_repo_track_missing">曲目不存在</string>
+    <string name="err_repo_no_lyrics">尚未导入歌词</string>
+    <string name="err_repo_lyrics_update_failed">歌词更新失败</string>
+    <string name="err_repo_no_pending_lrc">没有待导入的 LRC</string>
+    <string name="err_repo_lyrics_empty">歌词为空</string>
+    <string name="err_repo_song_removed">歌曲已被移除</string>
+    <string name="err_repo_phone_has_lyrics">手机已有歌词</string>
+    <string name="err_repo_invalid_library_path">曲库路径无效</string>
+    <string name="err_repo_track_file_missing">曲目文件不存在</string>
+    <string name="err_repo_file_changed_hash">计算哈希期间文件发生变化</string>
+    <string name="err_repo_orig_changed_hash">计算哈希期间原曲发生变化</string>
+    <string name="err_repo_create_state_dir">无法创建状态目录</string>
+    <string name="err_repo_create_accomp_dir">无法创建伴奏目录</string>
+    <string name="err_repo_accomp_must_be_flac">伴奏必须是 FLAC 文件</string>
+    <string name="err_repo_accomp_mismatch">伴奏损坏，或采样率、声道、总帧数与原曲不一致</string>
+    <string name="err_repo_song_changed">歌曲已被删除或更改</string>
+    <string name="err_repo_phone_has_accomp">手机已有伴奏</string>
+    <string name="err_repo_read_lyrics_failed">无法读取歌词</string>
+    <string name="err_repo_lyrics_too_large">歌词文件过大</string>
+    <string name="err_repo_read_file_failed">无法读取文件</string>
+    <string name="err_repo_file_exceeds_100mb">文件超过 100 MiB</string>
+    <string name="err_repo_invalid_flac">不是有效 FLAC</string>
+    <string name="err_repo_flac_truncated">FLAC 元数据被截断</string>
+    <string name="err_repo_flac_metadata_read">FLAC 元数据读取失败</string>
 </resources>

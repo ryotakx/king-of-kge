@@ -37,6 +37,9 @@ public final class ActionSheetHelper {
         void onImportLyrics(TrackEntity track);
         default void onManualFetch(TrackEntity track) {}
         void onAdjustLyricsOffset(TrackEntity track);
+        default void onDeleteLyrics(TrackEntity track) {}
+        default void onImportAccompaniment(TrackEntity track) {}
+        default void onGenerateAccompaniment(TrackEntity track) {}
         void onRenameTrack(TrackEntity track);
         void onDeleteTrack(TrackEntity track);
     }
@@ -107,11 +110,20 @@ public final class ActionSheetHelper {
                                      TrackEntity track, boolean showOffsetOption,
                                      TrackActionListener listener) {
         showTrackMenu(context, palette, track, showOffsetOption,
-                LibraryRepository.TrackManualFetchMode.NONE, listener);
+                false, false, LibraryRepository.TrackManualFetchMode.NONE, listener);
     }
 
     public static void showTrackMenu(Context context, ThemePalette palette,
                                      TrackEntity track, boolean showOffsetOption,
+                                     LibraryRepository.TrackManualFetchMode fetchMode,
+                                     TrackActionListener listener) {
+        showTrackMenu(context, palette, track, showOffsetOption,
+                showOffsetOption, true, fetchMode, listener);
+    }
+
+    public static void showTrackMenu(Context context, ThemePalette palette,
+                                     TrackEntity track, boolean showOffsetOption,
+                                     boolean hasLyrics, boolean hasAccompaniment,
                                      LibraryRepository.TrackManualFetchMode fetchMode,
                                      TrackActionListener listener) {
         LinearLayout body = new LinearLayout(context);
@@ -163,6 +175,25 @@ public final class ActionSheetHelper {
                 listener.onAdjustLyricsOffset(track);
             });
         }
+        if (hasLyrics) {
+            addActionItem(body, context, palette, R.drawable.ic_delete,
+                    context.getString(R.string.track_menu_delete_lyrics), true, () -> {
+                holder[0].dismiss();
+                listener.onDeleteLyrics(track);
+            });
+        }
+        addActionItem(body, context, palette, R.drawable.ic_folder,
+                context.getString(R.string.track_menu_import_accomp), false, () -> {
+            holder[0].dismiss();
+            listener.onImportAccompaniment(track);
+        });
+        if (!hasAccompaniment) {
+            addActionItem(body, context, palette, R.drawable.ic_tune,
+                    context.getString(R.string.track_menu_generate_accomp), false, () -> {
+                holder[0].dismiss();
+                listener.onGenerateAccompaniment(track);
+            });
+        }
         addActionItem(body, context, palette, R.drawable.ic_edit,
                 context.getString(R.string.track_menu_rename), false, () -> {
             holder[0].dismiss();
@@ -174,8 +205,18 @@ public final class ActionSheetHelper {
             listener.onDeleteTrack(track);
         });
 
-        holder[0] = BottomSheetHelper.create(context, palette, body, 0.45f);
+        holder[0] = BottomSheetHelper.create(context, palette, body, 0.55f);
         holder[0].show();
+    }
+
+    public static void showDeleteLyricsConfirmDialog(Context context, String songLabel,
+                                                     Runnable onConfirm) {
+        new MaterialAlertDialogBuilder(context)
+                .setTitle(R.string.delete_lyrics_confirm_title)
+                .setMessage(context.getString(R.string.delete_lyrics_confirm_msg, songLabel))
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.action_delete, (d, w) -> onConfirm.run())
+                .show();
     }
 
     public static void showRenameDialog(Context context, ThemePalette palette,

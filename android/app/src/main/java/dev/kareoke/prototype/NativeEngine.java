@@ -7,6 +7,8 @@ final class NativeEngine {
     static native boolean hasAccompaniment(long handle);
     static native void selectAccompaniment(long handle, boolean selected);
     static native void setAccompanimentMix(long handle, float mix);
+    static native void setVocalSolo(long handle, boolean enabled);
+    static native void setPitchAndSpeed(long handle, double semitones, double speed);
     static native void configure(long handle, long startFrame, long endFrame, double semitones, double speed);
     static native int rate(long handle);
     static native int channels(long handle);

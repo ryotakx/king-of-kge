@@ -1,3 +1,4 @@
+import KareokeCore
 import SwiftUI
 
 struct PracticeScreenView: View {
@@ -260,8 +261,15 @@ struct PracticeScreenView: View {
                             ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                                 let isActive = index == activeLyricIndex
                                 let isSelected = selectionRange?.contains(index) ?? false
-                                lyricRow(index: index, line: line, isActive: isActive, isSelected: isSelected)
-                                    .id(index)
+                                let inActiveLoop = isLineInActiveLoop(line)
+                                lyricRow(
+                                    index: index,
+                                    line: line,
+                                    isActive: isActive,
+                                    isSelected: isSelected,
+                                    inActiveLoop: inActiveLoop
+                                )
+                                .id(index)
                             }
                         }
                         .padding(.horizontal, 16)
@@ -347,7 +355,15 @@ struct PracticeScreenView: View {
         }
     }
 
-    private func lyricRow(index: Int, line: Lyrics.Line, isActive: Bool, isSelected: Bool) -> some View {
+    private func isLineInActiveLoop(_ line: Lyrics.Line) -> Bool {
+        guard practice.enabled, practice.b > practice.a, let timeMs = line.time else { return false }
+        let rate = Double(max(1, currentSong.rate))
+        let startMs = Int64((Double(practice.a) / rate) * 1000.0)
+        let endMs = Int64((Double(practice.b) / rate) * 1000.0)
+        return timeMs >= startMs - 150 && timeMs < endMs - 80
+    }
+
+    private func lyricRow(index: Int, line: Lyrics.Line, isActive: Bool, isSelected: Bool, inActiveLoop: Bool) -> some View {
         let tokens = showRomaji ? romajiAssets.tokens(for: line.text) : nil
         let lineReading = (showRomaji && tokens == nil) ? romajiAssets.lineReading(for: line.text) : nil
 
@@ -387,8 +403,17 @@ struct PracticeScreenView: View {
         .frame(maxWidth: .infinity)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(isSelected ? palette.tint : Color.clear)
+                .fill(isSelected ? palette.tint : (inActiveLoop ? palette.tint.opacity(0.45) : Color.clear))
         )
+        .overlay(alignment: .leading) {
+            if inActiveLoop && !isSelected {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(palette.primary)
+                    .frame(width: 3)
+                    .padding(.vertical, 6)
+                    .padding(.leading, 4)
+            }
+        }
         .contentShape(Rectangle())
         .onTapGesture {
             Haptics.tick()
@@ -537,11 +562,12 @@ struct PracticeScreenView: View {
                     let vocalPercent = VocalMixHelper.vocalPercent(fromMix: practice.mix)
                     VocalMixPillView(
                         vocalPercent: vocalPercent,
+                        vocalSolo: practice.vocalSolo,
                         palette: palette,
                         onQuickCycle: { quickCycleVocalMix() },
                         onOpenSheet: { studioSheet = .vocalMix }
                     )
-                    .frame(width: 126, height: 40)
+                    .frame(width: 132, height: 40)
                 } else if app.generating == currentSong.id {
                     let pct = Int((app.generationProgress * 100.0).rounded())
                     Button {
@@ -599,21 +625,26 @@ struct PracticeScreenView: View {
     private func quickCycleVocalMix() {
         Haptics.tick()
         let currentVocal = VocalMixHelper.vocalPercent(fromMix: practice.mix)
-        let halfTarget = VocalMixHelper.clampHalfMicPercent(preferredHalfMicPercent)
-        let nextVocal: Int
+        let next = VocalMixHelper.nextCycleState(
+            vocalPercent: currentVocal,
+            vocalSolo: practice.vocalSolo,
+            rememberedHalfMic: preferredHalfMicPercent
+        )
+        player.vocalSolo(next.vocalSolo)
         let toastText: String
-        if currentVocal >= 100 {
-            nextVocal = halfTarget
-            toastText = L("mix.toast.half", nextVocal)
-        } else if currentVocal > 0 {
-            nextVocal = 0
-            toastText = L("mix.toast.pure")
+        if next.vocalSolo {
+            toastText = L("mix.toast.vocal_solo")
         } else {
-            nextVocal = 100
-            toastText = L("mix.toast.original")
+            let mix = VocalMixHelper.mix(fromVocalPercent: next.vocalPercent)
+            player.mix(mix)
+            if next.vocalPercent >= 100 {
+                toastText = L("mix.toast.original")
+            } else if next.vocalPercent <= 0 {
+                toastText = L("mix.toast.pure")
+            } else {
+                toastText = L("mix.toast.half", next.vocalPercent)
+            }
         }
-        let mix = VocalMixHelper.mix(fromVocalPercent: nextVocal)
-        player.mix(mix)
         app.showToast(toastText)
         Task { await app.remember() }
     }
@@ -813,23 +844,24 @@ struct IntegratedTimelineView: View {
 /// Dual-zone Vocal / Backing pill matching Android VocalMixPillView.
 struct VocalMixPillView: View {
     let vocalPercent: Int
+    let vocalSolo: Bool
     let palette: Palette
     let onQuickCycle: () -> Void
     let onOpenSheet: () -> Void
 
     private var labelText: String {
-        VocalMixHelper.pillLabel(for: vocalPercent)
+        VocalMixHelper.pillLabel(for: vocalPercent, vocalSolo: vocalSolo)
     }
 
     private var bgColor: Color {
+        if vocalSolo || vocalPercent <= 0 { return palette.primary }
         if vocalPercent >= 100 { return palette.surfaceVariant }
-        if vocalPercent <= 0 { return palette.primary }
         return palette.tint
     }
 
     private var fgColor: Color {
+        if vocalSolo || vocalPercent <= 0 { return palette.onPrimary }
         if vocalPercent >= 100 { return palette.ink }
-        if vocalPercent <= 0 { return palette.onPrimary }
         return palette.primary
     }
 
@@ -840,6 +872,8 @@ struct VocalMixPillView: View {
                     .font(.system(size: 12.5, weight: .bold))
                     .foregroundStyle(fgColor)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .padding(.horizontal, 6)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .buttonStyle(SpringPressButtonStyle(scale: 0.96))

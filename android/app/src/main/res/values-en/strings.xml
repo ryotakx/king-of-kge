@@ -375,4 +375,82 @@
     <string name="msg_auto_lyrics_not_found">No matching lyrics found</string>
     <string name="msg_auto_romaji_not_found">No romaji available</string>
     <string name="msg_auto_fetch_network_error">Network error, please try again</string>
+
+    <string name="vocal_mix_solo">Vocal solo</string>
+    <string name="vocal_mix_toast_solo">Switched to vocal solo</string>
+    <string name="vocal_mix_readout_solo">Vocal solo (backing cancelled)</string>
+
+    <string name="track_menu_delete_lyrics">Delete current lyrics</string>
+    <string name="delete_lyrics_confirm_title">Delete current lyrics?</string>
+    <string name="delete_lyrics_confirm_msg">Removes lyrics and romaji for “%1$s”. Audio file is kept.</string>
+    <string name="msg_lyrics_deleted">Lyrics deleted</string>
+    <string name="err_lyrics_delete_failed">Could not delete lyrics: %1$s</string>
+
+    <string name="track_menu_import_accomp">Import backing (.flac)</string>
+    <string name="track_menu_generate_accomp">Generate backing</string>
+    <string name="msg_importing_accomp">Validating and importing backing…</string>
+    <string name="msg_accomp_imported">Backing track imported</string>
+    <string name="err_accomp_import_failed">Backing import failed: %1$s</string>
+    <string name="msg_accomp_queued">Queued backing generation for “%1$s”</string>
+
+    <string name="usb_channel_name">USB Song Import</string>
+    <string name="usb_notif_title">Receiving songs via USB</string>
+    <string name="usb_notif_text">Stops automatically when finished</string>
+
+    <string name="track_untitled">Untitled track</string>
+    <string name="err_ncm_header_too_large">NCM header too large</string>
+    <string name="err_ncm_unsupported">Unsupported NCM file</string>
+    <string name="err_ncm_invalid_key_length">Invalid NCM key length</string>
+    <string name="err_ncm_invalid_key">Invalid NCM key</string>
+    <string name="err_ncm_invalid_artwork">Invalid NCM artwork length</string>
+    <string name="err_ncm_canceled">Import canceled</string>
+    <string name="err_audio_exceeds_100mb">Audio exceeds 100 MiB</string>
+    <string name="err_ncm_incomplete">Incomplete NCM audio</string>
+
+    <string name="err_cache_dir_failed">Unable to create decode cache directory</string>
+    <string name="err_decode_mismatch">Decoded audio format mismatch</string>
+    <string name="err_unsupported_audio_format">Unsupported format (FLAC, MP3, AAC-LC/M4A, or PCM WAV only)</string>
+    <string name="err_no_decodable_track">No decodable audio track in file</string>
+    <string name="err_decoder_input_empty">Decoder input buffer unavailable</string>
+    <string name="err_decode_timeout">Audio decode timed out</string>
+    <string name="err_codec_unsupported_fmt">Unsupported audio codec or container: %1$s</string>
+    <string name="err_decode_failed_fmt">Audio decode failed: %1$s</string>
+    <string name="err_no_audio_track">No audio track in file</string>
+    <string name="err_audio_invalid_format">Invalid audio format</string>
+    <string name="err_channels_unsupported">Only mono or stereo audio is supported</string>
+    <string name="err_pcm_unsupported_fmt">Unsupported PCM sample format: %1$d</string>
+    <string name="err_decoded_exceeds_limit">Decoded audio exceeds cache size limit</string>
+    <string name="err_decoder_no_output">Decoder produced no audio output</string>
+
+    <string name="err_repo_no_pending_audio">No pending audio to import</string>
+    <string name="err_repo_accomp_from_pc">This is a backing file; import it via the track menu or together with the original</string>
+    <string name="err_repo_kim_from_pc">This is a Kim backing track; import via track menu or from computer</string>
+    <string name="err_repo_peer_identity_mismatch">Original track identity does not match manifest</string>
+    <string name="err_repo_create_library_dir">Unable to create library directory</string>
+    <string name="err_repo_copy_verify_failed">Library copy verification failed</string>
+    <string name="err_repo_register_track_failed">Unable to save track metadata</string>
+    <string name="err_repo_track_missing">Track not found</string>
+    <string name="err_repo_no_lyrics">No lyrics imported</string>
+    <string name="err_repo_lyrics_update_failed">Failed to update lyrics</string>
+    <string name="err_repo_no_pending_lrc">No pending LRC files</string>
+    <string name="err_repo_lyrics_empty">Lyrics are empty</string>
+    <string name="err_repo_song_removed">Song has been removed</string>
+    <string name="err_repo_phone_has_lyrics">Phone already has lyrics</string>
+    <string name="err_repo_invalid_library_path">Invalid library path</string>
+    <string name="err_repo_track_file_missing">Track file missing</string>
+    <string name="err_repo_file_changed_hash">File changed during checksum calculation</string>
+    <string name="err_repo_orig_changed_hash">Original track changed during checksum calculation</string>
+    <string name="err_repo_create_state_dir">Unable to create state directory</string>
+    <string name="err_repo_create_accomp_dir">Unable to create backing directory</string>
+    <string name="err_repo_accomp_must_be_flac">Backing track must be a FLAC file</string>
+    <string name="err_repo_accomp_mismatch">Backing file is corrupt or format differs from the original</string>
+    <string name="err_repo_song_changed">Song was removed or modified</string>
+    <string name="err_repo_phone_has_accomp">Phone already has a backing track</string>
+    <string name="err_repo_read_lyrics_failed">Unable to read lyrics</string>
+    <string name="err_repo_lyrics_too_large">Lyrics file is too large</string>
+    <string name="err_repo_read_file_failed">Unable to read file</string>
+    <string name="err_repo_file_exceeds_100mb">File exceeds 100 MiB</string>
+    <string name="err_repo_invalid_flac">Invalid FLAC file</string>
+    <string name="err_repo_flac_truncated">FLAC metadata truncated</string>
+    <string name="err_repo_flac_metadata_read">Failed to read FLAC metadata</string>
 </resources>

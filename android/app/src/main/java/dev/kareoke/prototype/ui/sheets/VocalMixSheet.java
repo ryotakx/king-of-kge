@@ -22,12 +22,13 @@ import dev.kareoke.prototype.ui.widgets.SegmentedPillView;
  */
 public final class VocalMixSheet {
     public interface Listener {
-        void onMixChanged(float accompanimentMix, boolean commit);
+        void onMixChanged(float accompanimentMix, boolean vocalSolo, boolean commit);
         void onTogglePlayPause();
     }
 
     private int vocalPercent;
     private int preferredHalfMicPercent;
+    private boolean vocalSolo;
     private boolean playing;
     private long lastSliderDispatchMs = 0L;
 
@@ -43,7 +44,7 @@ public final class VocalMixSheet {
 
     private VocalMixSheet(Context context, ThemePalette palette,
                           int initialVocalPercent, int initialPreferredHalfMicPercent,
-                          boolean playing, Listener listener) {
+                          boolean initialVocalSolo, boolean playing, Listener listener) {
         this.context = context;
         this.palette = palette;
         this.vocalPercent = VocalMixHelper.clampVocalPercent(initialVocalPercent);
@@ -51,6 +52,7 @@ public final class VocalMixSheet {
         if (this.vocalPercent > 0 && this.vocalPercent < 100) {
             this.preferredHalfMicPercent = this.vocalPercent;
         }
+        this.vocalSolo = initialVocalSolo;
         this.playing = playing;
         this.listener = listener;
 
@@ -84,20 +86,26 @@ public final class VocalMixSheet {
         header.addView(miniPlayBtn, playLp);
         body.addView(header);
 
-        // 3-mode segmented switcher
+        // 4-mode segmented switcher
         modeSegmented = new SegmentedPillView(context);
         modeSegmented.setItems(
                 context.getString(R.string.vocal_mix_original),
                 context.getString(R.string.vocal_mix_half_mic),
-                context.getString(R.string.vocal_mix_pure));
+                context.getString(R.string.vocal_mix_pure),
+                context.getString(R.string.vocal_mix_solo));
         modeSegmented.applyTheme(palette);
         modeSegmented.setOnSelectListener(index -> {
             if (index == 0) {
+                this.vocalSolo = false;
                 this.vocalPercent = 100;
             } else if (index == 1) {
+                this.vocalSolo = false;
                 this.vocalPercent = VocalMixHelper.clampHalfMicPercent(this.preferredHalfMicPercent);
-            } else {
+            } else if (index == 2) {
+                this.vocalSolo = false;
                 this.vocalPercent = 0;
+            } else {
+                this.vocalSolo = true;
             }
             syncUi(true);
             dispatchNow(true);
@@ -148,6 +156,7 @@ public final class VocalMixSheet {
                     || next == VocalMixHelper.DEFAULT_HALF_MIC_VOCAL_PERCENT)) {
                 UiUtil.hapticTick(slider);
             }
+            this.vocalSolo = false;
             this.vocalPercent = next;
             if (next > 0 && next < 100) {
                 this.preferredHalfMicPercent = next;
@@ -163,6 +172,7 @@ public final class VocalMixSheet {
             @Override public void onStartTrackingTouch(Slider slider) {}
             @Override public void onStopTrackingTouch(Slider slider) {
                 int finalVal = VocalMixHelper.clampVocalPercent(Math.round(slider.getValue()));
+                VocalMixSheet.this.vocalSolo = false;
                 VocalMixSheet.this.vocalPercent = finalVal;
                 if (finalVal > 0 && finalVal < 100) {
                     VocalMixSheet.this.preferredHalfMicPercent = finalVal;
@@ -196,6 +206,7 @@ public final class VocalMixSheet {
             TextView chip = presetChip(preset + "%");
             chip.setOnClickListener(v -> {
                 UiUtil.hapticTick(v);
+                this.vocalSolo = false;
                 this.vocalPercent = preset;
                 if (preset > 0 && preset < 100) {
                     this.preferredHalfMicPercent = preset;
@@ -217,9 +228,9 @@ public final class VocalMixSheet {
 
     public static VocalMixSheet show(Context context, ThemePalette palette,
                                      int initialVocalPercent, int initialPreferredHalfMicPercent,
-                                     boolean playing, Listener listener) {
+                                     boolean initialVocalSolo, boolean playing, Listener listener) {
         VocalMixSheet sheet = new VocalMixSheet(context, palette, initialVocalPercent,
-                initialPreferredHalfMicPercent, playing, listener);
+                initialPreferredHalfMicPercent, initialVocalSolo, playing, listener);
         sheet.dialog.show();
         return sheet;
     }
@@ -238,15 +249,17 @@ public final class VocalMixSheet {
     }
 
     private void syncUi(boolean syncSlider) {
-        mixValueView.setText(VocalMixHelper.readoutLabel(context, vocalPercent));
-        mixValueView.setTextColor(vocalPercent == 100 ? palette.ink : palette.primary);
-        modeSegmented.setSelectedIndex(VocalMixHelper.modeIndexFromVocalPercent(vocalPercent), syncSlider);
+        mixValueView.setText(VocalMixHelper.readoutLabel(context, vocalPercent, vocalSolo));
+        mixValueView.setTextColor(!vocalSolo && vocalPercent == 100 ? palette.ink : palette.primary);
+        modeSegmented.setSelectedIndex(VocalMixHelper.modeIndex(vocalPercent, vocalSolo), syncSlider);
+        mixSlider.setEnabled(!vocalSolo);
+        mixSlider.setAlpha(vocalSolo ? 0.45f : 1.0f);
         if (syncSlider) {
             mixSlider.setValue(vocalPercent);
         }
         int[] presets = VocalMixHelper.PRESET_VOCAL_PERCENTS;
         for (int i = 0; i < presets.length; i++) {
-            boolean active = presets[i] == vocalPercent;
+            boolean active = !vocalSolo && presets[i] == vocalPercent;
             presetViews[i].setTextColor(active ? palette.onPrimary : palette.inkSecondary);
             presetViews[i].setBackground(UiUtil.rippleRounded(
                     context, active ? palette.primary : palette.surface, palette.ripple, 14f));
@@ -255,7 +268,7 @@ public final class VocalMixSheet {
     }
 
     private void dispatchNow(boolean commit) {
-        listener.onMixChanged(VocalMixHelper.mixFromVocalPercent(vocalPercent), commit);
+        listener.onMixChanged(VocalMixHelper.mixFromVocalPercent(vocalPercent), vocalSolo, commit);
     }
 
     private TextView presetChip(String label) {

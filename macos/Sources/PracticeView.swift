@@ -1,4 +1,5 @@
 import AppKit
+import KareokeCore
 import SwiftUI
 
 struct PracticeView: View {
@@ -22,6 +23,8 @@ struct PracticeView: View {
     @State private var romajiAssets = Lyrics.RomajiAssets(lines: [:], aligned: [:])
     @State private var hoveredTimeline = false
     @State private var scrubbingTimeline = false
+    @State private var lastSpeedDispatch = Date.distantPast
+    @State private var lastMixDispatch = Date.distantPast
     @AppStorage("show-romaji") private var showRomaji = true
     @AppStorage("half-mic") private var halfMic = 0.3
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -704,6 +707,7 @@ struct PracticeView: View {
         if currentSong.accompaniment != nil {
             SplitVocalMixPill(
                 mix: practice.mix,
+                vocalSolo: practice.vocalSolo,
                 palette: palette,
                 onCycle: cycleMix,
                 onOpenSheet: { openTool(.mix) }
@@ -767,12 +771,16 @@ struct PracticeView: View {
     }
 
     private func cycleMix() {
-        if practice.mix == 0 {
-            player.mix(1 - halfMic)
-        } else if practice.mix < 1 {
-            player.mix(1)
-        } else {
-            player.mix(0)
+        let currentVocal = VocalMixHelper.vocalPercent(fromMix: practice.mix)
+        let rememberedHalf = Int((halfMic * 100.0).rounded())
+        let next = VocalMixHelper.nextCycleState(
+            vocalPercent: currentVocal,
+            vocalSolo: practice.vocalSolo,
+            rememberedHalfMic: rememberedHalf
+        )
+        player.vocalSolo(next.vocalSolo)
+        if !next.vocalSolo {
+            player.mix(VocalMixHelper.mix(fromVocalPercent: next.vocalPercent))
         }
     }
 
@@ -789,7 +797,17 @@ struct PracticeView: View {
 
     private var tuningPopover: some View {
         let pitchInt = Int(practice.pitch.rounded())
-        let speedBinding = Binding(get: { practice.speed }, set: player.speed)
+        let speedBinding = Binding<Double>(
+            get: { practice.speed },
+            set: { next in
+                let rounded = (next * 100.0).rounded() / 100.0
+                let now = Date()
+                if now.timeIntervalSince(lastSpeedDispatch) >= 0.05 {
+                    lastSpeedDispatch = now
+                    player.speed(rounded)
+                }
+            }
+        )
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Text(L("tuning.title"))
@@ -856,7 +874,11 @@ struct PracticeView: View {
                         .foregroundStyle(abs(practice.speed - 1.0) < 0.005 ? palette.ink : palette.primary)
                         .monospacedDigit()
                 }
-                MorandiSlider(value: speedBinding, range: 0.50...1.25, step: 0.01, palette: palette)
+                MorandiSlider(value: speedBinding, range: 0.50...1.25, step: 0.01, palette: palette) { editing in
+                    if !editing {
+                        player.speed((practice.speed * 100.0).rounded() / 100.0)
+                    }
+                }
                 HStack(spacing: 6) {
                     ForEach([0.66, 0.73, 0.82, 0.90, 1.00], id: \.self) { speed in
                         let active = abs(speed - practice.speed) < 0.005
@@ -877,14 +899,16 @@ struct PracticeView: View {
     }
 
     private var mixPopover: some View {
-        let vocalPercent = Int(((1.0 - practice.mix) * 100.0).rounded())
+        let vocalPercent = VocalMixHelper.vocalPercent(fromMix: practice.mix)
+        let vocalSolo = practice.vocalSolo
         let modeBinding = Binding<Int>(
-            get: {
-                if vocalPercent >= 100 { return 0 }
-                if vocalPercent <= 0 { return 2 }
-                return 1
-            },
+            get: { VocalMixHelper.modeIndex(for: vocalPercent, vocalSolo: vocalSolo) },
             set: { idx in
+                if idx == 3 {
+                    player.vocalSolo(true)
+                    return
+                }
+                player.vocalSolo(false)
                 if idx == 0 {
                     player.mix(0)
                 } else if idx == 1 {
@@ -898,18 +922,19 @@ struct PracticeView: View {
         let vocalBinding = Binding<Double>(
             get: { Double(vocalPercent) },
             set: { next in
-                let clamped = min(100, max(0, Int(next.rounded())))
+                let clamped = VocalMixHelper.clampVocalPercent(Int(next.rounded()))
+                if player.practice.vocalSolo { player.vocalSolo(false) }
                 if clamped > 0 && clamped < 100 {
                     halfMic = Double(clamped) / 100.0
                 }
-                player.mix(1.0 - Double(clamped) / 100.0)
+                let now = Date()
+                if now.timeIntervalSince(lastMixDispatch) >= 0.035 {
+                    lastMixDispatch = now
+                    player.mix(VocalMixHelper.mix(fromVocalPercent: clamped))
+                }
             }
         )
-        let readoutText: String = {
-            if vocalPercent >= 100 { return L("mix.readout.original") }
-            if vocalPercent <= 0 { return L("mix.readout.pure") }
-            return L("mix.readout.half", vocalPercent)
-        }()
+        let readoutText = VocalMixHelper.readoutLabel(for: vocalPercent, vocalSolo: vocalSolo)
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
@@ -929,7 +954,8 @@ struct PracticeView: View {
                 items: [
                     .init(id: 0, title: L("mix.mode.original")),
                     .init(id: 1, title: L("mix.mode.half")),
-                    .init(id: 2, title: L("mix.mode.pure"))
+                    .init(id: 2, title: L("mix.mode.pure")),
+                    .init(id: 3, title: L("mix.vocal_solo"))
                 ],
                 selection: modeBinding,
                 palette: palette,
@@ -945,10 +971,15 @@ struct PracticeView: View {
                     Spacer()
                     Text(readoutText)
                         .font(.system(size: 14.5, weight: .bold))
-                        .foregroundStyle(vocalPercent == 100 ? palette.ink : palette.primary)
+                        .foregroundStyle(!vocalSolo && vocalPercent == 100 ? palette.ink : palette.primary)
                         .monospacedDigit()
                 }
-                MorandiSlider(value: vocalBinding, range: 0...100, step: 1, palette: palette)
+                MorandiSlider(value: vocalBinding, range: 0...100, step: 1, palette: palette) { editing in
+                    if !editing && !player.practice.vocalSolo {
+                        player.mix(VocalMixHelper.mix(fromVocalPercent: VocalMixHelper.vocalPercent(fromMix: player.practice.mix)))
+                    }
+                }
+                .opacity(vocalSolo ? 0.55 : 1)
                 HStack {
                     Text(L("mix.end.pure"))
                     Spacer()
@@ -958,20 +989,25 @@ struct PracticeView: View {
                 .foregroundStyle(palette.muted)
 
                 HStack(spacing: 6) {
-                    ForEach([0, 15, 30, 50, 100], id: \.self) { percent in
+                    ForEach(VocalMixHelper.presets, id: \.self) { percent in
                         Button("\(percent)%") {
-                            vocalBinding.wrappedValue = Double(percent)
+                            player.vocalSolo(false)
+                            if percent > 0 && percent < 100 {
+                                halfMic = Double(percent) / 100.0
+                            }
+                            player.mix(VocalMixHelper.mix(fromVocalPercent: percent))
                         }
-                        .buttonStyle(PopoverChipButtonStyle(palette: palette, selected: vocalPercent == percent))
+                        .buttonStyle(PopoverChipButtonStyle(palette: palette, selected: !vocalSolo && vocalPercent == percent))
                     }
                 }
                 .padding(.top, 4)
+                .opacity(vocalSolo ? 0.55 : 1)
             }
             .padding(14)
             .background(palette.surfaceVariant, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .padding(18)
-        .frame(width: 344)
+        .frame(width: 376)
         .background(palette.surface)
         .presentationBackground(palette.surface)
     }
@@ -1360,6 +1396,7 @@ private struct LyricRowView: View {
 
 private struct SplitVocalMixPill: View {
     let mix: Double
+    let vocalSolo: Bool
     let palette: Palette
     let onCycle: () -> Void
     let onOpenSheet: () -> Void
@@ -1367,29 +1404,27 @@ private struct SplitVocalMixPill: View {
     @State private var leftHovered = false
     @State private var rightHovered = false
 
-    private var vocalPercent: Int { Int(((1.0 - mix) * 100.0).rounded()) }
+    private var vocalPercent: Int { VocalMixHelper.vocalPercent(fromMix: mix) }
 
     private var label: String {
-        if vocalPercent >= 100 { return L("mix.mode.original") }
-        if vocalPercent <= 0 { return L("mix.mode.pure") }
-        return L("mix.pill.half", vocalPercent)
+        VocalMixHelper.pillLabel(for: vocalPercent, vocalSolo: vocalSolo)
     }
 
     private var bg: Color {
+        if vocalSolo || vocalPercent <= 0 { return palette.primary }
         if vocalPercent >= 100 { return palette.surfaceVariant }
-        if vocalPercent <= 0 { return palette.primary }
         return palette.tint
     }
 
     private var fg: Color {
+        if vocalSolo || vocalPercent <= 0 { return palette.onPrimary }
         if vocalPercent >= 100 { return palette.ink }
-        if vocalPercent <= 0 { return palette.onPrimary }
         return palette.primary
     }
 
     private var divColor: Color {
+        if vocalSolo || vocalPercent <= 0 { return palette.onPrimary.opacity(0.32) }
         if vocalPercent >= 100 { return palette.outline }
-        if vocalPercent <= 0 { return palette.onPrimary.opacity(0.32) }
         return palette.primary.opacity(0.26)
     }
 

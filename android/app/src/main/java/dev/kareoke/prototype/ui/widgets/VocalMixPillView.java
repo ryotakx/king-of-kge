@@ -77,12 +77,19 @@ public final class VocalMixPillView extends LinearLayout {
     }
 
     public void setVocalPercent(int vocalPercent) {
+        setState(vocalPercent, false);
+    }
+
+    public void setState(int vocalPercent, boolean vocalSolo) {
         int clamped = VocalMixHelper.clampVocalPercent(vocalPercent);
-        if (this.vocalPercent == clamped && cycleBtn.getText().length() > 0) return;
+        if (this.vocalPercent == clamped && this.vocalSolo == vocalSolo && cycleBtn.getText().length() > 0) return;
         this.vocalPercent = clamped;
+        this.vocalSolo = vocalSolo;
         updateLabel();
         applyStyle();
     }
+
+    private boolean vocalSolo = false;
 
     public void applyTheme(ThemePalette palette) {
         this.palette = palette;
@@ -90,7 +97,7 @@ public final class VocalMixPillView extends LinearLayout {
     }
 
     private void updateLabel() {
-        String label = VocalMixHelper.pillLabel(getContext(), vocalPercent);
+        String label = VocalMixHelper.pillLabel(getContext(), vocalPercent, vocalSolo);
         cycleBtn.setText(label);
         cycleBtn.setContentDescription(getContext().getString(R.string.vocal_mix_pill_cd, label));
     }
@@ -100,7 +107,11 @@ public final class VocalMixPillView extends LinearLayout {
         int bgColor;
         int fgColor;
         int divColor;
-        if (vocalPercent >= 100) {
+        if (vocalSolo) {
+            bgColor = palette.surfaceAccentTint;
+            fgColor = palette.primary;
+            divColor = palette.withAlpha(palette.primary, 80);
+        } else if (vocalPercent >= 100) {
             bgColor = palette.surfaceVariant;
             fgColor = palette.ink;
             divColor = palette.outlineSubtle;
