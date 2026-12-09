@@ -34,6 +34,7 @@ import dev.kareoke.prototype.ui.library.FloatingNavBar;
 import dev.kareoke.prototype.ui.library.LibraryViewController;
 import dev.kareoke.prototype.ui.library.MiniPlayerBar;
 import dev.kareoke.prototype.ui.practice.PracticeViewController;
+import dev.kareoke.prototype.ui.practice.RomajiTextHelper;
 import dev.kareoke.prototype.ui.practice.VocalMixHelper;
 import dev.kareoke.prototype.ui.settings.SettingsViewController;
 import dev.kareoke.prototype.ui.sheets.ActionSheetHelper;
@@ -43,13 +44,16 @@ import dev.kareoke.prototype.ui.sheets.PitchSpeedSheet;
 import dev.kareoke.prototype.ui.sheets.TransferSheet;
 import dev.kareoke.prototype.ui.sheets.VocalMixSheet;
 import java.io.File;
+import java.util.ArrayDeque;
 import java.util.List;
+import java.util.Queue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends AppCompatActivity implements PlaybackService.Listener {
     private static final int SELECT_FLAC = 1;
     private static final int SELECT_LYRICS = 2;
+    private static final int SELECT_ACCOMPANIMENT = 3;
 
     private static final String ACTION_TEST_SYNTHETIC = "dev.kareoke.prototype.TEST_SYNTHETIC";
     private static final String ACTION_TEST_TRACK = "dev.kareoke.prototype.TEST_TRACK";
@@ -77,6 +81,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     private PlaybackController.StateSnapshot snapshot;
     private LyricsEntity currentLyrics;
     private TrackEntity pendingLyricsTargetTrack;
+    private TrackEntity pendingAccompanimentTargetTrack;
+    private long lyricsLoadGeneration = 0L;
+    private final Queue<Uri> pendingImportQueue = new ArrayDeque<>();
 
     private AppTheme appTheme;
     private ThemePalette.NightMode nightMode;
@@ -96,11 +103,13 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     private PitchSpeedSheet activePitchSpeedSheet;
     private VocalMixSheet activeVocalMixSheet;
     private TransferSheet activeTransferSheet;
+    private BottomSheetDialog activeUpdateDialog;
 
     private File track;
     private int currentPitch = 0;
     private double currentSpeed = 1.0;
     private float currentAccompanimentMix = 0.0f;
+    private boolean currentVocalSolo = false;
     private int preferredHalfMicVocalPercent = VocalMixHelper.DEFAULT_HALF_MIC_VOCAL_PERCENT;
     private double currentLeadSec = 1.0;
     private double currentGapSec = 0.0;
@@ -160,6 +169,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             controller = binder.getService();
             bound = true;
             controller.setListener(MainActivity.this);
+            if (currentTrackEntity != null) {
+                controller.setTrackMetadata(currentTrackEntity.title, currentTrackEntity.artist);
+            }
             maybeInitializePlayback();
         }
 
@@ -170,6 +182,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     };
 
     @Override public void onCreate(Bundle state) {
+        LocaleUtil.init(this);
         appTheme = AppTheme.fromPreference(getPreferences(MODE_PRIVATE)
                 .getString(AppTheme.PREFERENCE_KEY, null));
         nightMode = ThemePalette.NightMode.fromPreference(getPreferences(MODE_PRIVATE)
@@ -309,7 +322,12 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
                     @Override public void onDevicePairing() { showDevicePairing(); }
 
-                    @Override public void onCheckUpdates() { UpdateDialog.show(MainActivity.this, palette); }
+                    @Override public void onCheckUpdates() {
+                        if (activeUpdateDialog != null && activeUpdateDialog.isShowing()) {
+                            activeUpdateDialog.dismiss();
+                        }
+                        activeUpdateDialog = UpdateDialog.show(MainActivity.this, palette);
+                    }
                 });
         settingsView.getView().setVisibility(View.GONE);
         tabHost.addView(settingsView.getView(), new FrameLayout.LayoutParams(-1, -1));
@@ -515,10 +533,12 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 || !hasCurrentAccompaniment()) {
             return;
         }
-        int nextPercent = VocalMixHelper.nextCycleVocalPercent(
-                snapshot.vocalPercent(), preferredHalfMicVocalPercent);
-        applyVocalMix(VocalMixHelper.mixFromVocalPercent(nextPercent), true);
-        practiceView.showToastPill(VocalMixHelper.toastLabel(this, nextPercent), false);
+        int[] next = VocalMixHelper.nextCycleState(
+                snapshot.vocalPercent(), snapshot.vocalSolo, preferredHalfMicVocalPercent);
+        int nextPercent = next[0];
+        boolean nextSolo = next[1] != 0;
+        applyVocalMix(VocalMixHelper.mixFromVocalPercent(nextPercent), nextSolo, true);
+        practiceView.showToastPill(VocalMixHelper.toastLabel(this, nextPercent, nextSolo), false);
     }
 
     private void showVocalMixSheet() {
@@ -530,12 +550,13 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         int initialPercent = snapshot != null
                 ? snapshot.vocalPercent()
                 : VocalMixHelper.vocalPercentFromMix(currentAccompanimentMix);
+        boolean initialSolo = snapshot != null ? snapshot.vocalSolo : currentVocalSolo;
         activeVocalMixSheet = VocalMixSheet.show(
                 this, palette, initialPercent, preferredHalfMicVocalPercent,
-                snapshot != null && snapshot.isPlayingIntent(),
+                initialSolo, snapshot != null && snapshot.isPlayingIntent(),
                 new VocalMixSheet.Listener() {
-                    @Override public void onMixChanged(float accompanimentMix, boolean commit) {
-                        applyVocalMix(accompanimentMix, commit);
+                    @Override public void onMixChanged(float accompanimentMix, boolean vocalSolo, boolean commit) {
+                        applyVocalMix(accompanimentMix, vocalSolo, commit);
                     }
 
                     @Override public void onTogglePlayPause() {
@@ -544,23 +565,25 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 });
     }
 
-    private void applyVocalMix(float mix, boolean commit) {
+    private void applyVocalMix(float mix, boolean vocalSolo, boolean commit) {
         if (controller == null || currentTrackEntity == null) return;
         float clamped = VocalMixHelper.clampMix(mix);
         currentAccompanimentMix = clamped;
+        currentVocalSolo = vocalSolo;
         int vocalPercent = VocalMixHelper.vocalPercentFromMix(clamped);
-        if (vocalPercent > 0 && vocalPercent < 100 && preferredHalfMicVocalPercent != vocalPercent) {
+        if (!vocalSolo && vocalPercent > 0 && vocalPercent < 100 && preferredHalfMicVocalPercent != vocalPercent) {
             preferredHalfMicVocalPercent = vocalPercent;
             getPreferences(MODE_PRIVATE).edit()
                     .putInt(PREF_HALF_MIC_VOCAL_PERCENT, vocalPercent).apply();
         }
         controller.setAccompanimentMix(currentTrackEntity.id, clamped);
+        controller.setVocalSolo(currentTrackEntity.id, vocalSolo);
         if (commit && persistPlayback && !restoringTrack && snapshot != null) {
             lastStatePersistedAt = SystemClock.elapsedRealtime();
             library.savePracticeState(currentTrackEntity, snapshot.positionFrames,
                     currentPitch, currentSpeed, snapshot.loopEnabled,
                     loopA, loopB, snapshot.leadFrames, snapshot.gapMs,
-                    snapshot.targetRounds, clamped, null);
+                    snapshot.targetRounds, clamped, vocalSolo);
         }
     }
 
@@ -666,10 +689,14 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 if (isDestroyed()) return;
                 boolean showOffset = isCurrent && (currentLyrics != null || menuState.hasLyrics);
                 ActionSheetHelper.showTrackMenu(MainActivity.this, palette, target, showOffset,
-                        menuState.fetchMode, new ActionSheetHelper.TrackActionListener() {
+                        menuState.hasLyrics, menuState.hasAccompaniment, menuState.fetchMode,
+                        new ActionSheetHelper.TrackActionListener() {
                             @Override public void onImportLyrics(TrackEntity t) { chooseLyrics(t); }
                             @Override public void onManualFetch(TrackEntity t) { triggerManualFetch(t); }
                             @Override public void onAdjustLyricsOffset(TrackEntity t) { showOffsetSheet(); }
+                            @Override public void onDeleteLyrics(TrackEntity t) { confirmDeleteLyrics(t); }
+                            @Override public void onImportAccompaniment(TrackEntity t) { chooseAccompaniment(t); }
+                            @Override public void onGenerateAccompaniment(TrackEntity t) { requestAccompanimentGeneration(t); }
                             @Override public void onRenameTrack(TrackEntity t) { showRenameDialog(t); }
                             @Override public void onDeleteTrack(TrackEntity t) { confirmDeleteTrack(t); }
                         });
@@ -682,11 +709,74 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                         new ActionSheetHelper.TrackActionListener() {
                             @Override public void onImportLyrics(TrackEntity t) { chooseLyrics(t); }
                             @Override public void onAdjustLyricsOffset(TrackEntity t) { showOffsetSheet(); }
+                            @Override public void onDeleteLyrics(TrackEntity t) { confirmDeleteLyrics(t); }
+                            @Override public void onImportAccompaniment(TrackEntity t) { chooseAccompaniment(t); }
+                            @Override public void onGenerateAccompaniment(TrackEntity t) { requestAccompanimentGeneration(t); }
                             @Override public void onRenameTrack(TrackEntity t) { showRenameDialog(t); }
                             @Override public void onDeleteTrack(TrackEntity t) { confirmDeleteTrack(t); }
                         });
             }
         });
+    }
+
+    private void confirmDeleteLyrics(TrackEntity target) {
+        if (target == null || library == null) return;
+        ActionSheetHelper.showDeleteLyricsConfirmDialog(this, displayLabel(target), () -> {
+            library.deleteLyrics(target.id, new LibraryRepository.Callback<>() {
+                @Override public void onResult(Boolean deleted) {
+                    if (currentTrackEntity != null && target.id.equals(currentTrackEntity.id)) {
+                        currentLyrics = null;
+                        practiceView.setLyrics(null, false);
+                    }
+                    refreshLibrary();
+                    showStatus(getString(R.string.msg_lyrics_deleted));
+                }
+
+                @Override public void onError(String message) {
+                    showError(getString(R.string.err_lyrics_delete_failed, message));
+                }
+            });
+        });
+    }
+
+    private void chooseAccompaniment(TrackEntity target) {
+        if (target == null) return;
+        pendingAccompanimentTargetTrack = target;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .setType("*/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"audio/flac", "audio/x-flac", "application/octet-stream", "*/*"})
+                .addCategory(Intent.CATEGORY_OPENABLE);
+        startActivityForResult(intent, SELECT_ACCOMPANIMENT);
+    }
+
+    private void importAccompanimentForTarget(Uri uri, TrackEntity target) {
+        if (target == null || library == null) {
+            showError(getString(R.string.err_select_song_first));
+            return;
+        }
+        showStatus(getString(R.string.msg_importing_accomp));
+        library.importAccompaniment(uri, target, new LibraryRepository.Callback<>() {
+            @Override public void onResult(Boolean imported) {
+                if (controller != null && currentTrackEntity != null && target.id.equals(currentTrackEntity.id)) {
+                    controller.attachAccompaniment(target.id, LibraryRepository.accompanimentFile(MainActivity.this, target.id));
+                }
+                refreshLibrary();
+                refreshStorageSummary();
+                updateAccompanimentRefresh();
+                showStatus(getString(R.string.msg_accomp_imported));
+            }
+
+            @Override public void onError(String message) {
+                showError(getString(R.string.err_accomp_import_failed, message));
+            }
+        });
+    }
+
+    private void requestAccompanimentGeneration(TrackEntity target) {
+        if (target == null) return;
+        AccompanimentJobs.requestTrack(this, target.id);
+        showStatus(getString(R.string.msg_accomp_queued, target.title));
+        updateAccompanimentRefresh();
     }
 
     private void triggerManualFetch(TrackEntity target) {
@@ -857,6 +947,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         currentPracticeState = current.state;
         practiceView.setTrack(currentTrackEntity);
         miniPlayer.update(currentTrackEntity, snapshot);
+        if (controller != null) {
+            controller.setTrackMetadata(currentTrackEntity.title, currentTrackEntity.artist);
+        }
         updateLibraryListPadding();
         track = null;
         try {
@@ -895,7 +988,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         PracticeStateEntity state = current.state;
         boolean hasAccompFile = LibraryRepository.accompanimentFile(this, current.track.id).isFile();
         float savedMix = restore ? VocalMixHelper.clampMix((float) state.accompanimentMix) : 0.0f;
+        boolean savedSolo = restore && hasAccompFile && state.vocalSolo;
         currentAccompanimentMix = hasAccompFile ? savedMix : 0.0f;
+        currentVocalSolo = savedSolo;
         boolean activeLoop = restore && state.loopEnabled && state.loopEndFrame > state.loopStartFrame;
         long position = (!restore || restartUnlessLoop) ? 0L : Math.max(0, state.positionFrames);
         long previewPos = activeLoop
@@ -933,6 +1028,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 controller.load(playable.original, trackId, playable.accompaniment);
                 if (playable.accompaniment != null && savedMix > 0.0f) {
                     controller.setAccompanimentMix(trackId, savedMix);
+                }
+                if (playable.accompaniment != null && savedSolo) {
+                    controller.setVocalSolo(trackId, true);
                 }
                 controller.setParameters(state.semitones, state.speed);
                 if (activeLoop) {
@@ -1016,6 +1114,10 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     }
 
     private void importAudioUri(Uri uri) {
+        importAudioUri(uri, false);
+    }
+
+    private void importAudioUri(Uri uri, boolean fromQueue) {
         if (controller != null) controller.pause();
         showStatus(getString(R.string.err_importing));
         persistCurrentState();
@@ -1023,20 +1125,34 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         Log.i("KareokeImport", "import begin name=" + name + " uri=" + uri);
         library.importAudio(uri, name, new LibraryRepository.Callback<>() {
             @Override public void onResult(LibraryRepository.CurrentTrack current) {
-                loadCurrentInController(current, true);
-                openPractice();
+                boolean moreQueued = !pendingImportQueue.isEmpty();
+                if (!fromQueue || !moreQueued) {
+                    loadCurrentInController(current, true);
+                    openPractice();
+                } else {
+                    refreshLibrary();
+                }
                 showStatus(getString(R.string.msg_added_library, current.track.title));
                 AutoLyricsCoordinator.get(MainActivity.this)
                         .enqueueAuto(java.util.Collections.singletonList(current.track.id));
                 Log.i("KareokeImport", "import success track=" + current.track.id
                         + " format=" + current.track.format + " title=" + current.track.title);
+                if (fromQueue && moreQueued) drainImportQueue();
             }
 
             @Override public void onError(String message) {
                 showError(getString(R.string.err_import_failed, message));
                 Log.e("KareokeImport", "import failed " + message);
+                if (fromQueue && !pendingImportQueue.isEmpty()) drainImportQueue();
             }
         });
+    }
+
+    private void drainImportQueue() {
+        Uri next = pendingImportQueue.poll();
+        if (next != null) {
+            importAudioUri(next, true);
+        }
     }
 
     private void importStagedLibrary() {
@@ -1089,6 +1205,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                             currentTrackEntity = updated;
                             practiceView.setTrack(updated);
                             miniPlayer.update(updated, snapshot);
+                            if (controller != null) controller.setTrackMetadata(updated.title, updated.artist);
                         }
                         refreshLibrary();
                         showStatus(getString(R.string.msg_updated_track, updated.title));
@@ -1106,23 +1223,55 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     }
 
     private void loadLyricsForTrack() {
+        final long loadGen = ++lyricsLoadGeneration;
         if (library == null || currentTrackEntity == null) {
             currentLyrics = null;
             practiceView.setLyrics(null, true);
             return;
         }
-        String trackId = currentTrackEntity.id;
+        TrackEntity trackSnapshot = currentTrackEntity;
+        String trackId = trackSnapshot.id;
         library.loadLyrics(trackId, new LibraryRepository.Callback<>() {
             @Override public void onResult(LyricsEntity lyrics) {
-                if (currentTrackEntity != null && trackId.equals(currentTrackEntity.id)) {
-                    currentLyrics = lyrics;
-                    boolean showRomaji = getPreferences(MODE_PRIVATE).getBoolean("show_romaji", true);
-                    practiceView.setLyrics(lyrics, showRomaji);
+                if (loadGen != lyricsLoadGeneration || currentTrackEntity == null || !trackId.equals(currentTrackEntity.id)) {
+                    return;
                 }
+                currentLyrics = lyrics;
+                boolean showRomaji = getPreferences(MODE_PRIVATE).getBoolean("show_romaji", true);
+                if (lyrics == null) {
+                    practiceView.setLyrics(null, showRomaji);
+                    return;
+                }
+                List<LrcParser.Line> parsed = LrcParser.parseStored(lyrics);
+                List<String> plain = null;
+                if (parsed.isEmpty()) {
+                    plain = new java.util.ArrayList<>();
+                    for (String raw : lyrics.rawText.replace("\uFEFF", "").split("\\r?\\n")) {
+                        String value = raw.trim();
+                        if (!value.isEmpty() && !value.startsWith("{")) plain.add(value);
+                    }
+                }
+                library.loadRomajiAssets(trackSnapshot, parsed, plain, new LibraryRepository.Callback<>() {
+                    @Override public void onResult(RomajiTextHelper.Assets assets) {
+                        if (loadGen != lyricsLoadGeneration || currentTrackEntity == null || !trackId.equals(currentTrackEntity.id)) {
+                            return;
+                        }
+                        practiceView.setLyrics(lyrics, assets, getPreferences(MODE_PRIVATE).getBoolean("show_romaji", true));
+                    }
+
+                    @Override public void onError(String message) {
+                        if (loadGen != lyricsLoadGeneration || currentTrackEntity == null || !trackId.equals(currentTrackEntity.id)) {
+                            return;
+                        }
+                        practiceView.setLyrics(lyrics, showRomaji);
+                    }
+                });
             }
 
             @Override public void onError(String message) {
-                showError(getString(R.string.err_read_lyrics, message));
+                if (loadGen == lyricsLoadGeneration) {
+                    showError(getString(R.string.err_read_lyrics, message));
+                }
             }
         });
     }
@@ -1238,6 +1387,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
         boolean hasAccomp = hasCurrentAccompaniment();
         currentAccompanimentMix = hasAccomp ? current.accompanimentMix : 0.0f;
+        currentVocalSolo = hasAccomp && current.vocalSolo;
         practiceView.updateState(current, hasAccomp, activeTrackGeneratingPercent);
         miniPlayer.update(currentTrackEntity, current);
 
@@ -1258,7 +1408,6 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         currentPracticeState = new PracticeStateEntity(
                 1,
                 currentTrackEntity == null ? "" : currentTrackEntity.id,
-                null,
                 current.positionFrames,
                 current.semitones,
                 current.speed,
@@ -1269,6 +1418,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 current.gapMs,
                 current.targetRounds,
                 currentAccompanimentMix,
+                currentVocalSolo,
                 System.currentTimeMillis());
 
         long now = SystemClock.elapsedRealtime();
@@ -1282,7 +1432,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             library.savePracticeState(currentTrackEntity, current.positionFrames,
                     current.semitones, current.speed, current.loopEnabled,
                     loopA, loopB, current.leadFrames, current.gapMs, current.targetRounds,
-                    currentAccompanimentMix, null);
+                    currentAccompanimentMix, currentVocalSolo);
         }
     }
 
@@ -1295,7 +1445,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         library.savePracticeState(currentTrackEntity, snapshot.positionFrames,
                 snapshot.semitones, snapshot.speed, snapshot.loopEnabled,
                 loopA, loopB, snapshot.leadFrames, snapshot.gapMs, snapshot.targetRounds,
-                currentAccompanimentMix, null);
+                currentAccompanimentMix, currentVocalSolo);
     }
 
     private void updateAccompanimentRefresh() {
@@ -1348,7 +1498,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
     private void chooseFile() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .setType("audio/*")
+                .setType("*/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"audio/*", "application/octet-stream"})
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                 .addCategory(Intent.CATEGORY_OPENABLE);
         startActivityForResult(intent, SELECT_FLAC);
     }
@@ -1363,13 +1515,26 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        if (result != RESULT_OK || data == null) return;
         if (request == SELECT_FLAC) {
-            importAudioUri(data.getData());
-        } else if (request == SELECT_LYRICS) {
+            android.content.ClipData clip = data.getClipData();
+            if (clip != null && clip.getItemCount() > 0) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    Uri u = clip.getItemAt(i).getUri();
+                    if (u != null) pendingImportQueue.add(u);
+                }
+                drainImportQueue();
+            } else if (data.getData() != null) {
+                importAudioUri(data.getData());
+            }
+        } else if (request == SELECT_LYRICS && data.getData() != null) {
             TrackEntity target = pendingLyricsTargetTrack != null ? pendingLyricsTargetTrack : currentTrackEntity;
             pendingLyricsTargetTrack = null;
             importLyricsForTarget(data.getData(), target);
+        } else if (request == SELECT_ACCOMPANIMENT && data.getData() != null) {
+            TrackEntity target = pendingAccompanimentTargetTrack != null ? pendingAccompanimentTargetTrack : currentTrackEntity;
+            pendingAccompanimentTargetTrack = null;
+            importAccompanimentForTarget(data.getData(), target);
         }
     }
 
@@ -1398,6 +1563,10 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         }
         persistCurrentState();
         if (activeTransferSheet != null) activeTransferSheet.dismiss();
+        if (activeUpdateDialog != null && activeUpdateDialog.isShowing()) activeUpdateDialog.dismiss();
+        if (activePitchSpeedSheet != null && activePitchSpeedSheet.isShowing()) activePitchSpeedSheet.dismiss();
+        if (activeVocalMixSheet != null && activeVocalMixSheet.isShowing()) activeVocalMixSheet.dismiss();
+        if (pairingDialog != null && pairingDialog.isShowing()) pairingDialog.dismiss();
         if (library != null) library.close();
         renderTester.shutdownNow();
         super.onDestroy();

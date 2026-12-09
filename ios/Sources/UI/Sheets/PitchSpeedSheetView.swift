@@ -1,3 +1,4 @@
+import KareokeCore
 import SwiftUI
 
 struct PitchSpeedSheetView: View {
@@ -60,7 +61,7 @@ struct PitchSpeedSheetView: View {
                 }
 
                 HStack(spacing: 8) {
-                    stepButton(L("tuning.minus_one")) {
+                    stepButton(L("tuning.minus_one"), disabled: semitones <= -6) {
                         let next = max(-6, semitones - 1)
                         guard next != semitones else { return }
                         semitones = next
@@ -74,7 +75,7 @@ struct PitchSpeedSheetView: View {
                         app.player.pitch(0)
                         Task { await app.remember() }
                     }
-                    stepButton(L("tuning.plus_one")) {
+                    stepButton(L("tuning.plus_one"), disabled: semitones >= 6) {
                         let next = min(6, semitones + 1)
                         guard next != semitones else { return }
                         semitones = next
@@ -160,7 +161,7 @@ struct PitchSpeedSheetView: View {
         .presentationCornerRadius(28)
     }
 
-    private func stepButton(_ label: String, weight: CGFloat = 1.0, action: @escaping () -> Void) -> some View {
+    private func stepButton(_ label: String, weight: CGFloat = 1.0, disabled: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
                 .font(.system(size: 14, weight: .bold))
@@ -170,5 +171,7 @@ struct PitchSpeedSheetView: View {
                 .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(SpringPressButtonStyle())
+        .disabled(disabled)
+        .opacity(disabled ? 0.42 : 1)
     }
 }

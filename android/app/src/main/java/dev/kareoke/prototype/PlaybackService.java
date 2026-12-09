@@ -19,9 +19,14 @@ import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Binder;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
+import android.util.Log;
+import androidx.core.content.ContextCompat;
 import java.io.File;
+import java.util.Objects;
 
 /**
  * Owns playback independently of MainActivity and exposes media controls through
@@ -63,6 +68,12 @@ public final class PlaybackService extends Service
     private boolean userPaused = true;
     private boolean silent;
     private boolean foreground;
+    private boolean lastNotifyPlaying;
+    private String lastNotifyTitle;
+    private String lastNotifyText;
+    private String trackTitle;
+    private String trackArtist;
+    private String metadataTrackId;
     private long metadataDurationFrames = -1;
 
     private final AudioManager.OnAudioFocusChangeListener focusChangeListener = change -> {
@@ -72,7 +83,8 @@ public final class PlaybackService extends Service
             controller.pause();
         } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
                 change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-            boolean shouldResume = snapshot != null && snapshot.isPlayingIntent() && !userPaused;
+            boolean shouldResume = resumeOnFocusGain
+                    || (snapshot != null && snapshot.isPlayingIntent() && !userPaused);
             resumeOnFocusGain = shouldResume;
             controller.pause();
         } else if (change == AudioManager.AUDIOFOCUS_GAIN && resumeOnFocusGain) {
@@ -103,6 +115,7 @@ public final class PlaybackService extends Service
 
     @Override public void onCreate() {
         super.onCreate();
+        LocaleUtil.init(this);
         controller = new PlaybackController(this, this);
         registerAccompanimentReceiver();
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
@@ -133,7 +146,7 @@ public final class PlaybackService extends Service
 
     public void setListener(Listener listener) {
         this.listener = listener;
-        if (snapshot != null) listener.onState(snapshot);
+        if (listener != null && snapshot != null) listener.onState(snapshot);
     }
 
     public void clearListener(Listener listener) {
@@ -170,6 +183,27 @@ public final class PlaybackService extends Service
         controller.setAccompanimentMix(trackId, mix);
     }
 
+    public void setVocalSolo(String trackId, boolean enabled) {
+        controller.setVocalSolo(trackId, enabled);
+    }
+
+    public void attachAccompaniment(String trackId, File file) {
+        controller.attachAccompaniment(trackId, file);
+    }
+
+    public void setTrackMetadata(String title, String artist) {
+        String cleanTitle = title == null || title.isBlank() ? null : title.trim();
+        String cleanArtist = artist == null || artist.isBlank() ? null : artist.trim();
+        if (Objects.equals(trackTitle, cleanTitle) && Objects.equals(trackArtist, cleanArtist)) return;
+        trackTitle = cleanTitle;
+        trackArtist = cleanArtist;
+        metadataDurationFrames = -1;
+        if (snapshot != null) {
+            updateMediaMetadata(snapshot);
+            if (foreground) showForegroundNotification();
+        }
+    }
+
     public void afterPendingCommands(Runnable callback) { controller.afterPendingCommands(callback); }
 
     public void play() {
@@ -197,6 +231,7 @@ public final class PlaybackService extends Service
         userPaused = true;
         resumeOnFocusGain = false;
         controller.stop();
+        abandonAudioFocus();
     }
 
     public void seekToFrame(long frame) {
@@ -327,14 +362,18 @@ public final class PlaybackService extends Service
 
     private void updateMediaMetadata(PlaybackController.StateSnapshot state) {
         long durationFrames = state == null ? 0 : state.durationFrames;
-        if (durationFrames == metadataDurationFrames) return;
+        String currentId = state == null ? null : state.trackId;
+        if (durationFrames == metadataDurationFrames && Objects.equals(currentId, metadataTrackId)) return;
         metadataDurationFrames = durationFrames;
+        metadataTrackId = currentId;
         long durationMs = state != null && state.sampleRate > 0
                 ? durationFrames * 1000 / state.sampleRate : 0;
         Context lctx = LocaleUtil.localized(this);
+        String resolvedTitle = trackTitle != null ? trackTitle : lctx.getString(R.string.app_display_name);
+        String resolvedArtist = trackArtist != null ? trackArtist : lctx.getString(R.string.playback_artist_label);
         mediaSession.setMetadata(new MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, lctx.getString(R.string.app_display_name))
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, lctx.getString(R.string.playback_artist_label))
+                .putString(MediaMetadata.METADATA_KEY_TITLE, resolvedTitle)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, resolvedArtist)
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs)
                 .build());
     }
@@ -350,11 +389,18 @@ public final class PlaybackService extends Service
 
     private void showForegroundNotification() {
         Context lctx = LocaleUtil.localized(this);
+        boolean playing = snapshot != null && snapshot.isPlayingIntent();
+        String title = trackTitle != null ? trackTitle : lctx.getString(R.string.app_display_name);
+        String text = snapshot == null ? lctx.getString(R.string.notify_audio_ready) : snapshot.message;
+        if (foreground && playing == lastNotifyPlaying
+                && Objects.equals(title, lastNotifyTitle)
+                && Objects.equals(text, lastNotifyText)) {
+            return;
+        }
         Intent activity = new Intent(this, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent contentIntent = PendingIntent.getActivity(this, 0, activity,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        boolean playing = snapshot != null && snapshot.isPlayingIntent();
         Notification.Action playPause = new Notification.Action.Builder(
                 playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
                 lctx.getString(playing ? R.string.notify_pause : R.string.notify_play),
@@ -365,8 +411,8 @@ public final class PlaybackService extends Service
                 servicePendingIntent(ACTION_STOP, 2)).build();
         Notification notification = new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_media_play)
-                .setContentTitle(lctx.getString(R.string.app_display_name))
-                .setContentText(snapshot == null ? lctx.getString(R.string.notify_audio_ready) : snapshot.message)
+                .setContentTitle(title)
+                .setContentText(text)
                 .setContentIntent(contentIntent)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setOngoing(playing)
@@ -378,19 +424,31 @@ public final class PlaybackService extends Service
                         .setShowActionsInCompactView(0, 1))
                 .build();
         if (!foreground) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-            } else {
-                startForeground(NOTIFICATION_ID, notification);
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(NOTIFICATION_ID, notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                } else {
+                    startForeground(NOTIFICATION_ID, notification);
+                }
+                foreground = true;
+                lastNotifyPlaying = playing;
+                lastNotifyTitle = title;
+                lastNotifyText = text;
+            } catch (RuntimeException restricted) {
+                Log.w("KareokePlayback", "foreground start restricted", restricted);
             }
-            foreground = true;
         } else {
             notificationManager.notify(NOTIFICATION_ID, notification);
+            lastNotifyPlaying = playing;
+            lastNotifyTitle = title;
+            lastNotifyText = text;
         }
     }
 
     private void hideForegroundNotification() {
+        lastNotifyTitle = null;
+        lastNotifyText = null;
         if (!foreground) return;
         stopForeground(STOP_FOREGROUND_REMOVE);
         foreground = false;
@@ -408,7 +466,8 @@ public final class PlaybackService extends Service
                     .setAudioAttributes(new AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                    .setOnAudioFocusChangeListener(focusChangeListener)
+                    .setWillPauseWhenDucked(true)
+                    .setOnAudioFocusChangeListener(focusChangeListener, new Handler(Looper.getMainLooper()))
                     .build();
         }
         return audioManager.requestAudioFocus(focusRequest) ==
@@ -421,8 +480,9 @@ public final class PlaybackService extends Service
 
     private void registerNoisyReceiver() {
         if (noisyRegistered) return;
-        registerReceiver(noisyReceiver,
-                new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+        ContextCompat.registerReceiver(this, noisyReceiver,
+                new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                ContextCompat.RECEIVER_NOT_EXPORTED);
         noisyRegistered = true;
     }
 

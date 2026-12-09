@@ -21,7 +21,6 @@ import androidx.room.PrimaryKey;
 public final class PracticeStateEntity {
     @PrimaryKey public int id;
     @ColumnInfo(name = "track_id") @NonNull public String trackId;
-    @ColumnInfo(name = "region_id") public String regionId;
     @ColumnInfo(name = "position_frames") public long positionFrames;
     public double semitones;
     public double speed;
@@ -32,26 +31,36 @@ public final class PracticeStateEntity {
     @ColumnInfo(name = "gap_ms") public long gapMs;
     public int rounds;
     @ColumnInfo(name = "accompaniment_mix") public double accompanimentMix;
+    @ColumnInfo(name = "vocal_solo") public boolean vocalSolo;
     @ColumnInfo(name = "updated_at") public long updatedAt;
 
     @Ignore
-    public PracticeStateEntity(int id, @NonNull String trackId, String regionId,
+    public PracticeStateEntity(int id, @NonNull String trackId,
                                long positionFrames, double semitones, double speed,
                                boolean loopEnabled, long loopStartFrame,
                                long loopEndFrame, long leadFrames, long gapMs,
                                int rounds, long updatedAt) {
-        this(id, trackId, regionId, positionFrames, semitones, speed, loopEnabled,
-                loopStartFrame, loopEndFrame, leadFrames, gapMs, rounds, 0.0, updatedAt);
+        this(id, trackId, positionFrames, semitones, speed, loopEnabled,
+                loopStartFrame, loopEndFrame, leadFrames, gapMs, rounds, 0.0, false, updatedAt);
     }
 
-    public PracticeStateEntity(int id, @NonNull String trackId, String regionId,
+    @Ignore
+    public PracticeStateEntity(int id, @NonNull String trackId,
                                long positionFrames, double semitones, double speed,
                                boolean loopEnabled, long loopStartFrame,
                                long loopEndFrame, long leadFrames, long gapMs,
                                int rounds, double accompanimentMix, long updatedAt) {
+        this(id, trackId, positionFrames, semitones, speed, loopEnabled,
+                loopStartFrame, loopEndFrame, leadFrames, gapMs, rounds, accompanimentMix, false, updatedAt);
+    }
+
+    public PracticeStateEntity(int id, @NonNull String trackId,
+                               long positionFrames, double semitones, double speed,
+                               boolean loopEnabled, long loopStartFrame,
+                               long loopEndFrame, long leadFrames, long gapMs,
+                               int rounds, double accompanimentMix, boolean vocalSolo, long updatedAt) {
         this.id = id;
         this.trackId = trackId;
-        this.regionId = regionId;
         this.positionFrames = positionFrames;
         this.semitones = semitones;
         this.speed = speed;
@@ -62,6 +71,7 @@ public final class PracticeStateEntity {
         this.gapMs = gapMs;
         this.rounds = rounds;
         this.accompanimentMix = accompanimentMix;
+        this.vocalSolo = vocalSolo;
         this.updatedAt = updatedAt;
     }
 }

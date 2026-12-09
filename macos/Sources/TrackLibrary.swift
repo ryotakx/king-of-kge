@@ -1,172 +1,10 @@
 import AVFoundation
 import CryptoKit
 import Foundation
+import KareokeCore
 import SQLite3
 
-struct Practice: Codable, Equatable, Sendable {
-    var position: UInt64 = 0
-    var pitch = 0.0
-    var speed = 1.0
-    var mix = 0.0
-    var enabled = false
-    var a: UInt64 = 0
-    var b: UInt64 = 0
-    var lead = 1.0
-    var gap = 0.0
-    var rounds = 0
-
-    func start(rate: UInt32) -> UInt64 {
-        let leadFrames = UInt64((lead * Double(rate)).rounded())
-        return a > leadFrames ? a - leadFrames : 0
-    }
-}
-
-struct Song: Codable, Identifiable, Sendable {
-    let id: String
-    let frameHash: String?
-    let ext: String
-    let frames: UInt64
-    let rate: UInt32
-    let channels: UInt32
-    let bytes: UInt64
-    let imported: Date
-    var title: String
-    var artist: String
-    var lyrics: Lyrics?
-    var accompaniment: String?
-    var practice = Practice()
-
-    var duration: Double { Double(frames) / Double(rate) }
-    var info: KAudioInfo { KAudioInfo(sampleRate: rate, channels: channels, frames: frames) }
-    var sourceKey: String { frameHash.map { "flac:" + $0 } ?? id }
-}
-
-struct PlayableSong: Sendable {
-    let song: Song
-    let audio: URL
-    let accompaniment: URL?
-}
-
-struct ImportResult: Sendable {
-    var added = 0
-    var reused = 0
-    var details: [String] = []
-    var importedSongIDs: [String] = []
-}
-
-struct LibraryStorage: Sendable {
-    var original: Int64 = 0
-    var accompaniment: Int64 = 0
-    var cache: Int64 = 0
-    var total: Int64 { original + accompaniment + cache }
-}
-
-private final class SongDatabase {
-    let connection: OpaquePointer
-    private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-
-    init(_ file: URL) throws {
-        var db: OpaquePointer?
-        let status = sqlite3_open_v2(file.path, &db, SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE, nil)
-        guard status == SQLITE_OK, let db else {
-            sqlite3_close(db)
-            throw LibraryError("无法打开本机曲库。")
-        }
-        let schema = """
-            CREATE TABLE IF NOT EXISTS songs (id TEXT PRIMARY KEY, payload BLOB NOT NULL);
-            CREATE TABLE IF NOT EXISTS peer_deleted (source TEXT PRIMARY KEY);
-            """
-        guard sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK else {
-            sqlite3_close(db)
-            throw LibraryError("无法初始化本机曲库。")
-        }
-        connection = db
-    }
-
-    deinit { sqlite3_close(connection) }
-
-    private func statement<T>(_ sql: String, _ run: (OpaquePointer) throws -> T) throws -> T {
-        var query: OpaquePointer?
-        guard sqlite3_prepare_v2(connection, sql, -1, &query, nil) == SQLITE_OK, let query else {
-            throw LibraryError("无法访问本机曲库。")
-        }
-        defer { sqlite3_finalize(query) }
-        return try run(query)
-    }
-
-    func read() throws -> [Song] {
-        try statement("SELECT payload FROM songs") { query in
-            var songs: [Song] = []
-            var result = sqlite3_step(query)
-            while result == SQLITE_ROW {
-                guard let data = sqlite3_column_blob(query, 0) else { throw LibraryError("曲库记录不完整。") }
-                let bytes = Data(bytes: data, count: Int(sqlite3_column_bytes(query, 0)))
-                songs.append(try JSONDecoder().decode(Song.self, from: bytes))
-                result = sqlite3_step(query)
-            }
-            guard result == SQLITE_DONE else { throw LibraryError("无法读取本机曲库。") }
-            return songs
-        }
-    }
-
-    func save(_ song: Song) throws {
-        let payload = try JSONEncoder().encode(song)
-        try statement("INSERT INTO songs VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload") { query in
-            let result = payload.withUnsafeBytes { sqlite3_bind_blob(query, 2, $0.baseAddress, Int32($0.count), transient) }
-            guard result == SQLITE_OK, sqlite3_bind_text(query, 1, song.id, -1, transient) == SQLITE_OK,
-                  sqlite3_step(query) == SQLITE_DONE else { throw LibraryError("曲库写入失败，请检查磁盘空间。") }
-        }
-    }
-
-    func removedSources() throws -> Set<String> {
-        try values("SELECT source FROM peer_deleted")
-    }
-
-    private func values(_ sql: String) throws -> Set<String> {
-        try statement(sql) { query in
-            var keys = Set<String>()
-            var result = sqlite3_step(query)
-            while result == SQLITE_ROW {
-                if let key = sqlite3_column_text(query, 0) { keys.insert(String(cString: key)) }
-                result = sqlite3_step(query)
-            }
-            guard result == SQLITE_DONE else { throw LibraryError("无法读取本机删除记录。") }
-            return keys
-        }
-    }
-
-    func clearRemoval(_ source: String) throws {
-        try set("DELETE FROM peer_deleted WHERE source = ?", source)
-    }
-
-    func remove(_ song: Song) throws {
-        try set("DELETE FROM songs WHERE id = ?", song.id)
-    }
-
-    private func transaction(_ work: () throws -> Void) throws {
-        guard sqlite3_exec(connection, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else {
-            throw LibraryError("无法锁定本机曲库。")
-        }
-        do {
-            try work()
-            guard sqlite3_exec(connection, "COMMIT", nil, nil, nil) == SQLITE_OK else {
-                throw LibraryError("无法保存本机删除记录。")
-            }
-        } catch {
-            sqlite3_exec(connection, "ROLLBACK", nil, nil, nil)
-            throw error
-        }
-    }
-
-    private func set(_ sql: String, _ key: String) throws {
-        try statement(sql) { query in
-            guard sqlite3_bind_text(query, 1, key, -1, transient) == SQLITE_OK,
-                  sqlite3_step(query) == SQLITE_DONE else { throw LibraryError("无法写入本机删除记录。") }
-        }
-    }
-}
-
-actor TrackLibrary {
+actor TrackLibrary: LyricsLibraryStore {
     private struct AudioIdentity {
         let sha: String
         let frames: String?
@@ -257,7 +95,7 @@ actor TrackLibrary {
 
     func publishGenerated(_ source: URL, for id: String) throws {
         guard let song = songs[id], song.accompaniment == nil else { return }
-        try importAccompaniment(source, song: id)
+        try importAccompaniment(source, song: id, sourceLabel: "htdemucs")
     }
 
     func scan(_ folder: LinkedFolder) throws -> (LinkedFolder, ImportCheck) {
@@ -312,7 +150,7 @@ actor TrackLibrary {
         var fingerprints: Set<String> = []
         for url in candidates {
             let hash = try? withFileAccess(url) {
-                guard try fileStamp(url).size <= limit else { throw LibraryError("配套文件过大。") }
+                guard try fileStamp(url).size <= limit else { throw LibraryError(LBG("err.sidecar.too_large")) }
                 return try sha256(url)
             }
             guard let hash else { return nil }
@@ -355,7 +193,7 @@ actor TrackLibrary {
     }
 
     func prepare(_ id: String) throws -> PlayableSong {
-        guard let song = songs[id] else { throw LibraryError("曲目已移除。") }
+        guard let song = songs[id] else { throw LibraryError(LBG("err.track.removed")) }
         let original = originalURL(song)
         let audio = try prepareAudio(original, ext: song.ext, identity: song.id)
         return PlayableSong(song: song, audio: audio,
@@ -369,9 +207,9 @@ actor TrackLibrary {
     }
 
     func rename(_ id: String, title: String, artist: String) throws {
-        guard var song = songs[id] else { throw LibraryError("曲目已移除。") }
+        guard var song = songs[id] else { throw LibraryError(LBG("err.track.removed")) }
         let title = cleanTag(title)
-        guard !title.isEmpty else { throw LibraryError("请输入歌名。") }
+        guard !title.isEmpty else { throw LibraryError(LBG("err.track.empty_title")) }
         song.title = title
         song.artist = cleanArtist(artist)
         try persist(song)
@@ -389,12 +227,20 @@ actor TrackLibrary {
         RomajiStore.delete(for: id, in: romajiDir)
     }
 
+    func deleteLyrics(_ id: String) throws {
+        guard var song = songs[id] else { throw LibraryError(LBG("err.track.removed")) }
+        guard song.lyrics != nil else { return }
+        song.lyrics = nil
+        try persist(song)
+        RomajiStore.delete(for: id, in: romajiDir)
+    }
+
     func importLyrics(_ source: URL, song id: String, replace: Bool) throws {
-        guard var song = songs[id] else { throw LibraryError("曲目已移除。") }
+        guard var song = songs[id] else { throw LibraryError(LBG("err.track.removed")) }
         let incoming = try withFileAccess(source) { try Lyrics.read(source) }
         if let existing = song.lyrics, !replace {
             guard existing.raw == incoming.raw || existing.normalized == incoming.normalized else {
-                throw LibraryError("与已有歌词不同，已保留曲库版本。")
+                throw LibraryError(LBG("err.lyrics.conflict"), isLyricsConflict: true)
             }
             return
         }
@@ -412,17 +258,26 @@ actor TrackLibrary {
         try persist(song)
     }
 
-    func importAccompaniment(_ source: URL, song id: String) throws {
-        guard var song = songs[id] else { throw LibraryError("曲目已移除。") }
+    func importAccompaniment(_ source: URL, song id: String, sourceLabel: String? = nil) throws {
+        guard var song = songs[id] else { throw LibraryError(LBG("err.track.removed")) }
         let temp = staging.appendingPathComponent(UUID().uuidString)
         defer { try? manager.removeItem(at: temp) }
         try withFileAccess(source) { try stage(source, at: temp, limit: 300 * 1024 * 1024) }
         guard kAudioValidateCompanion(temp.path, song.info) else {
-            throw LibraryError("伴奏必须是有效的 FLAC，且采样率、声道与总帧数须匹配原曲。")
+            throw LibraryError(LBG("err.accomp.invalid_flac"))
+        }
+        let detectedSource: String
+        if let sourceLabel {
+            detectedSource = sourceLabel
+        } else if (try? isKimAccompaniment(temp)) == true {
+            detectedSource = "kim"
+        } else {
+            detectedSource = "htdemucs"
         }
         let previous = song.accompaniment
         let name = id + "." + UUID().uuidString + ".instrumental.flac"
         song.accompaniment = name
+        song.accompanimentSource = detectedSource
         let destination = assets.appendingPathComponent(name)
         try manager.moveItem(at: temp, to: destination)
         do { try persist(song) }
@@ -464,26 +319,26 @@ actor TrackLibrary {
     }
 
     func peerContent(_ descriptor: PeerTrack, kind: PeerAssetKind) throws -> PeerContent {
-        guard let song = matchingPeer(descriptor) else { throw LibraryError("曲目已移除。") }
+        guard let song = matchingPeer(descriptor) else { throw LibraryError(LBG("err.track.removed")) }
         guard let asset = descriptor.asset(kind), try peerDescriptor(song).asset(kind) == asset else {
-            throw LibraryError("Mac 文件已变化，请刷新预览。")
+            throw LibraryError(LBG("err.peer.mac_file_changed"))
         }
         switch kind {
         case .audio:
             let current = try peerDescriptor(song)
             guard current.title == descriptor.title, current.artist == descriptor.artist else {
-                throw LibraryError("Mac 曲目信息已变化，请刷新预览。")
+                throw LibraryError(LBG("err.peer.mac_track_changed"))
             }
             return .file(originalURL(song))
         case .lyrics:
-            guard let lyrics = song.lyrics else { throw LibraryError("找不到要发送的歌词。") }
+            guard let lyrics = song.lyrics else { throw LibraryError(LBG("err.peer.missing_lyrics")) }
             return .text(Data(lyrics.raw.utf8))
         case .accompaniment:
-            guard let name = song.accompaniment else { throw LibraryError("找不到要发送的伴奏。") }
+            guard let name = song.accompaniment else { throw LibraryError(LBG("err.peer.missing_accompaniment")) }
             return .file(assets.appendingPathComponent(name))
         case .romaji:
             let url = try RomajiStore.fileURL(for: song.id, in: romajiDir)
-            guard manager.fileExists(atPath: url.path) else { throw LibraryError("找不到要发送的罗马音。") }
+            guard manager.fileExists(atPath: url.path) else { throw LibraryError(LBG("err.peer.missing_romaji")) }
             return .file(url)
         }
     }
@@ -503,8 +358,8 @@ actor TrackLibrary {
         if let name = song.accompaniment {
             let url = assets.appendingPathComponent(name)
             if let stamp = try? fileStamp(url), let digest = try? peerHash(url) {
-                backing = PeerAsset(sha: digest, bytes: UInt64(stamp.size),
-                                    source: (try? isKimAccompaniment(url)) == true ? "kim" : "unknown")
+                let source = song.accompanimentSource ?? ((try? isKimAccompaniment(url)) == true ? "kim" : "unknown")
+                backing = PeerAsset(sha: digest, bytes: UInt64(stamp.size), source: source)
             }
         }
         var romajiAsset: PeerAsset?
@@ -518,13 +373,13 @@ actor TrackLibrary {
                               artist: String(song.artist.unicodeScalars.prefix(256)), format: song.ext,
                               frameHash: song.frameHash, rate: song.rate, channels: song.channels, frames: song.frames,
                               audio: audio, lyrics: lyrics, accompaniment: backing, romaji: romajiAsset)
-        guard track.valid else { throw LibraryError("曲目不符合目前的同步资产要求。") }
+        guard track.valid else { throw LibraryError(LBG("err.peer.invalid_track")) }
         return track
     }
 
     func peerStage(_ device: String, track: PeerTrack, asset: PeerAsset, kind: PeerAssetKind) throws -> URL {
         guard UUID(uuidString: device) != nil, track.valid, asset.validate(kind) else {
-            throw LibraryError("同步资产身份无效。")
+            throw LibraryError(LBG("err.peer.invalid_identity"))
         }
         let root = staging.appendingPathComponent("Peer", isDirectory: true)
         try manager.createDirectory(at: root, withIntermediateDirectories: true)
@@ -539,7 +394,7 @@ actor TrackLibrary {
         let partialBytes = UInt64(max(0, (try? fileStamp(destination).size) ?? 0))
         let available = try root.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
         if let available, available >= 0, UInt64(available) < asset.bytes * 2 - min(partialBytes, asset.bytes) {
-            throw LibraryError("Mac 存储空间不足，无法暂存并导入同步文件。")
+            throw LibraryError(LBG("err.peer.mac_no_space"))
         }
         return destination
     }
@@ -557,17 +412,17 @@ actor TrackLibrary {
     func publishPeerAsset(_ file: URL, track: PeerTrack, kind: PeerAssetKind, asset: PeerAsset) throws {
         guard track.valid, asset.validate(kind), track.asset(kind) == asset,
               UInt64(try fileStamp(file).size) == asset.bytes, try sha256(file) == asset.sha else {
-            throw LibraryError("同步文件大小或内容校验失败。")
+            throw LibraryError(LBG("err.peer.checksum_failed"))
         }
         let current = matchingPeer(track)
         if kind == .audio {
             if current != nil { return }
             let identity = try audioIdentity(file)
-            guard identity.key == track.key, identity.ext == track.format else { throw LibraryError("原曲音源校验失败。") }
+            guard identity.key == track.key, identity.ext == track.format else { throw LibraryError(LBG("err.peer.audio_mismatch")) }
             _ = try importOriginal(file, peer: track)
             return
         }
-        guard var song = current else { throw LibraryError("请先导入原曲。") }
+        guard var song = current else { throw LibraryError(LBG("err.peer.import_audio_first")) }
         switch kind {
         case .audio: break
         case .lyrics:
@@ -575,16 +430,16 @@ actor TrackLibrary {
             incoming.offset = asset.offset ?? 0
             if let local = song.lyrics {
                 if local == incoming { return }
-                throw LibraryError("本机已保存歌词。")
+                throw LibraryError(LBG("err.peer.lyrics_present"))
             }
             song.lyrics = incoming
             try persist(song)
         case .accompaniment:
             if let local = song.accompaniment {
                 if try peerHash(assets.appendingPathComponent(local)) == asset.sha { return }
-                throw LibraryError("本机已保存伴奏。")
+                throw LibraryError(LBG("err.peer.accomp_present"))
             }
-            try importAccompaniment(file, song: song.id)
+            try importAccompaniment(file, song: song.id, sourceLabel: asset.source)
         case .romaji:
             if RomajiStore.exists(for: song.id, in: romajiDir) { return }
             let data = try Data(contentsOf: file)
@@ -600,7 +455,7 @@ actor TrackLibrary {
         let stamp = try fileStamp(file)
         if let cached = cachedHashes[file], cached.0 == stamp { return cached.1 }
         let hash = try sha256(file)
-        guard try stamp == fileStamp(file) else { throw LibraryError("文件在比较期间发生变化。") }
+        guard try stamp == fileStamp(file) else { throw LibraryError(LBG("err.file.changed_comparing")) }
         if cachedHashes.count >= 4096 { cachedHashes.removeAll(keepingCapacity: true) }
         cachedHashes[file] = (stamp, hash)
         return hash
@@ -625,10 +480,10 @@ actor TrackLibrary {
             try NCMDecoder.decode(source, into: decoded)
             identity = try audioIdentity(decoded)
         } else {
-            guard UInt64(before.size) <= NCMDecoder.audioLimit else { throw LibraryError("文件超过导入大小限制。") }
+            guard UInt64(before.size) <= NCMDecoder.audioLimit else { throw LibraryError(LBG("err.file.size_limit")) }
             identity = try audioIdentity(source)
         }
-        guard try before == fileStamp(source) else { throw LibraryError("文件仍在修改，请稍后重试。") }
+        guard try before == fileStamp(source) else { throw LibraryError(LBG("err.file.modifying")) }
         if before.modification != nil {
             if checkedFiles.count >= 4096 { checkedFiles.removeAll(keepingCapacity: true) }
             checkedFiles[source] = (before, identity)
@@ -638,13 +493,13 @@ actor TrackLibrary {
 
     private func audioIdentity(_ source: URL) throws -> AudioIdentity {
         let ext = try audioExtension(source)
-        if ext == "flac", try isKimAccompaniment(source) { throw LibraryError("请从曲目菜单导入 Kim 伴奏。") }
+        if ext == "flac", try isKimAccompaniment(source) { throw LibraryError(LBG("err.import.accomp_from_menu")) }
         return AudioIdentity(sha: try sha256(source), frames: ext == "flac" ? try sha256(source, flacFramesOnly: true) : nil,
                              ext: ext)
     }
 
     private func importOriginal(_ source: URL, peer: PeerTrack? = nil) throws -> (song: Song, reused: Bool) {
-        guard !ImportCandidate.isCompanion(source) else { throw LibraryError("请从曲目菜单导入伴奏。") }
+        guard !ImportCandidate.isCompanion(source) else { throw LibraryError(LBG("err.import.accomp_from_menu")) }
         let folder = staging.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try manager.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? manager.removeItem(at: folder) }
@@ -656,7 +511,7 @@ actor TrackLibrary {
             } else {
                 try stage(source, at: staged, limit: NCMDecoder.audioLimit)
             }
-            guard try before == fileStamp(source) else { throw LibraryError("文件仍在修改，请稍后重试。") }
+            guard try before == fileStamp(source) else { throw LibraryError(LBG("err.file.modifying")) }
         }
         let identity = try audioIdentity(staged)
         let (ext, hash, frameHash) = (identity.ext, identity.sha, identity.frames)
@@ -667,9 +522,9 @@ actor TrackLibrary {
         try manager.moveItem(at: staged, to: typed)
         let playable = try prepareAudio(typed, ext: ext, identity: hash)
         var info = KAudioInfo()
-        guard let audio = kAudioOpen(playable.path, &info) else { throw LibraryError("无法解码原曲。") }
+        guard let audio = kAudioOpen(playable.path, &info) else { throw LibraryError(LBG("err.audio.decode_original")) }
         defer { kAudioClose(audio) }
-        guard kAudioValidate(audio) else { throw LibraryError("音频数据损坏或尚未下载完成。") }
+        guard kAudioValidate(audio) else { throw LibraryError(LBG("err.audio.corrupt")) }
         let (title, artist) = audioTags(typed, filename: peer?.title ?? source.deletingPathExtension().lastPathComponent)
         let song = Song(id: hash, frameHash: frameHash, ext: ext, frames: info.frames, rate: info.sampleRate,
                         channels: info.channels, bytes: UInt64(try fileStamp(typed).size),
@@ -677,7 +532,7 @@ actor TrackLibrary {
                         artist: peer.map { cleanArtist($0.artist) } ?? artist)
         let destination = originalURL(song)
         if manager.fileExists(atPath: destination.path) {
-            guard try sha256(destination) == hash else { throw LibraryError("曲库内的副本校验失败。") }
+            guard try sha256(destination) == hash else { throw LibraryError(LBG("err.library.checksum_mismatch")) }
         } else {
             try manager.moveItem(at: typed, to: destination)
         }
@@ -701,7 +556,7 @@ actor TrackLibrary {
         let values = try fresh.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey,
                                                          .fileResourceIdentifierKey, .isRegularFileKey, .isSymbolicLinkKey])
         guard let size = values.fileSize, size > 0, values.isRegularFile == true, values.isSymbolicLink == false else {
-            throw LibraryError("文件不可读取或为空。")
+            throw LibraryError(LBG("err.file.unreadable"))
         }
         return FileStamp(size: size, modification: values.contentModificationDate,
                          identity: values.fileResourceIdentifier.map { String(describing: $0) })
@@ -709,22 +564,22 @@ actor TrackLibrary {
 
     private func stage(_ source: URL, at destination: URL, limit: UInt64) throws {
         let before = try fileStamp(source)
-        guard UInt64(before.size) <= limit else { throw LibraryError("文件超过导入大小限制。") }
+        guard UInt64(before.size) <= limit else { throw LibraryError(LBG("err.file.size_limit")) }
         let reader = try FileHandle(forReadingFrom: source)
         defer { try? reader.close() }
         guard manager.createFile(atPath: destination.path, contents: nil) else {
-            throw LibraryError("无法创建导入临时文件。")
+            throw LibraryError(LBG("err.temp.create_failed"))
         }
         let writer = try FileHandle(forWritingTo: destination)
         defer { try? writer.close() }
         var count: UInt64 = 0
         while let chunk = try reader.read(upToCount: 64 * 1024), !chunk.isEmpty {
             count += UInt64(chunk.count)
-            guard count <= limit else { throw LibraryError("文件超过导入大小限制。") }
+            guard count <= limit else { throw LibraryError(LBG("err.file.size_limit")) }
             try writer.write(contentsOf: chunk)
         }
         guard count == before.size, try before == fileStamp(source) else {
-            throw LibraryError("文件仍在修改，请稍后重试。")
+            throw LibraryError(LBG("err.file.modifying"))
         }
         try writer.synchronize()
     }

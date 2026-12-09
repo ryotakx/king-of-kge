@@ -12,6 +12,7 @@ import org.json.JSONObject;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.text.Normalizer;
 import java.util.*;
 import java.util.concurrent.*;
@@ -27,7 +28,9 @@ public final class PhoneTransferServer implements AutoCloseable {
     private final Object requestLock = new Object();
     private final ServerSocket server, usbServer; private final String host;
     public static final class WifiUnavailableException extends IOException {
-        WifiUnavailableException() { super("Wi-Fi 尚未连接或没有可用的 IPv4 地址"); }
+        WifiUnavailableException() {
+            super(LocaleUtil.appStr(R.string.server_wifi_unavailable, "Wi-Fi is not connected or has no IPv4 address"));
+        }
     }
     private volatile boolean running=true; private volatile Socket activeSocket;
 
@@ -57,7 +60,7 @@ public final class PhoneTransferServer implements AutoCloseable {
             }
         } catch (BindException e) {
             try { usbSocket.close(); if (listenerSocket != null) listenerSocket.close(); } catch (IOException ignored) { }
-            throw new IOException("端口 " + PORT + " 无法使用，可能已被占用", e);
+            throw new IOException(LocaleUtil.appStr(R.string.server_port_in_use, "Port %1$d unavailable", PORT), e);
         } catch (IOException e) {
             try { usbSocket.close(); if (listenerSocket != null) listenerSocket.close(); } catch (IOException ignored) { }
             throw e;
@@ -101,8 +104,15 @@ public final class PhoneTransferServer implements AutoCloseable {
         Context lctx = lctx();
         InputStream in=new BufferedInputStream(socket.getInputStream(),65536); OutputStream out=socket.getOutputStream();
         String[] request=line(lctx, in).split(" "); if(request.length<2) return; Map<String,String> h=headers(lctx, in);
-        Log.i(TAG, request[0] + " " + request[1]);
-        if ("GET".equals(request[0]) && "/library-models".equals(request[1])) {
+        String rawTarget = request[1];
+        int queryIdx = rawTarget.indexOf('?');
+        String path = queryIdx >= 0 ? rawTarget.substring(0, queryIdx) : rawTarget;
+        Log.i(TAG, request[0] + " " + path);
+        if (!isAllowedRequestHeaders(h, host)) {
+            respond(out, 403, "Forbidden", "text/plain");
+            return;
+        }
+        if ("GET".equals(request[0]) && "/library-models".equals(path)) {
             JSONArray tracks = new JSONArray();
             for (TrackEntity track : library.listTracksBlocking()) {
                 JSONObject item = new JSONObject();
@@ -115,22 +125,33 @@ public final class PhoneTransferServer implements AutoCloseable {
             respond(out, 200, tracks.toString(), "application/json");
             return;
         }
-        if ("GET".equals(request[0]) && ("/transfer-filter.js".equals(request[1]) || "/transfer.css".equals(request[1]))) {
-            boolean script = "/transfer-filter.js".equals(request[1]);
+        if ("GET".equals(request[0]) && ("/transfer-filter.js".equals(path) || "/transfer.css".equals(path))) {
+            boolean script = "/transfer-filter.js".equals(path);
             respond(out, 200, assetText(script ? (LocaleUtil.isEnglish(lctx) ? "transfer/filter-en.js" : "transfer/filter.js") : "transfer/transfer.css"),
                     script ? "application/javascript" : "text/css");
             return;
         }
-        boolean jsonUpload = "/upload".equals(request[1]);
-        if (!request[1].equals("/") && !jsonUpload) {respond(out,404,lctx.getString(R.string.server_link_invalid));return;}
+        boolean jsonUpload = "/upload".equals(path);
+        if (!path.equals("/") && !jsonUpload) {respond(out,404,lctx.getString(R.string.server_link_invalid));return;}
         if ("GET".equals(request[0]) && !jsonUpload) {respond(out,200,page(lctx));return;}
         if(!"POST".equals(request[0])) {respond(out,405,lctx.getString(R.string.server_method_unsupported));return;}
-        String type=h.getOrDefault("content-type",""); int idx=type.indexOf("boundary=");
-        if(!type.toLowerCase(Locale.ROOT).startsWith("multipart/form-data") || idx<0 || h.containsKey("transfer-encoding")) {respond(out,400,lctx.getString(R.string.server_upload_unsupported));return;}
+        String type=h.getOrDefault("content-type","");
+        String boundary=extractMultipartBoundary(type);
+        if(boundary==null || h.containsKey("transfer-encoding")) {
+            if(type.toLowerCase(Locale.ROOT).startsWith("multipart/form-data") && !h.containsKey("transfer-encoding")) {
+                respond(out,400,lctx.getString(R.string.server_boundary_invalid));
+            } else {
+                respond(out,400,lctx.getString(R.string.server_upload_unsupported));
+            }
+            return;
+        }
         long len; try {len=Long.parseLong(h.getOrDefault("content-length","-1"));}catch(NumberFormatException e){len=-1;}
         if(len<0||len>MAX_TOTAL){respond(out,413,lctx.getString(R.string.server_upload_too_large));return;}
-        String boundary=type.substring(idx+9).trim(); if(boundary.startsWith("\"")&&boundary.endsWith("\""))boundary=boundary.substring(1,boundary.length()-1);
-        if(boundary.isEmpty()||boundary.length()>200||boundary.contains("\r")||boundary.contains("\n")){respond(out,400,lctx.getString(R.string.server_boundary_invalid));return;}
+        long availableBytes = new android.os.StatFs(context.getFilesDir().getAbsolutePath()).getAvailableBytes();
+        if (availableBytes < len + 50L * 1024 * 1024) {
+            respond(out,413,lctx.getString(R.string.server_upload_too_large));
+            return;
+        }
         File stage=new File(context.getCacheDir(),"phone-import-"+UUID.randomUUID()); if(!stage.mkdir())throw new IOException(lctx.getString(R.string.server_temp_dir_failed));
         try {
             listener.update(lctx.getString(R.string.server_uploading),false);
@@ -141,38 +162,221 @@ public final class PhoneTransferServer implements AutoCloseable {
             listener.update(result.phoneMessage(lctx),true);
         } catch(Exception e){
             String msg = e.getMessage() == null ? "" : e.getMessage();
-            respond(out,400,lctx.getString(R.string.server_item_failed, "", escape(msg)));
+            if (jsonUpload) {
+                ImportResult failure = new ImportResult();
+                failure.failed = 1;
+                failure.detail = msg;
+                respond(out, 400, failure.json(lctx), "application/json");
+            } else {
+                respond(out,400,lctx.getString(R.string.server_item_failed, "", escape(msg)));
+            }
             listener.update(lctx.getString(R.string.err_import_failed, msg),true);
         }
         finally {File[] files=stage.listFiles();if(files!=null)for(File f:files)f.delete();stage.delete();}
+    }
+
+    static boolean isAllowedRequestHeaders(Map<String, String> headers, String lanHost) {
+        if (headers == null) return false;
+        Set<String> allowedHosts = new HashSet<>();
+        allowedHosts.add("127.0.0.1");
+        allowedHosts.add("localhost");
+        if (lanHost != null && !lanHost.isEmpty()) {
+            int colon = lanHost.indexOf(':');
+            allowedHosts.add((colon >= 0 ? lanHost.substring(0, colon) : lanHost).toLowerCase(Locale.ROOT));
+        }
+        String hostHeader = headers.get("host");
+        if (hostHeader != null && !hostHeader.isBlank()) {
+            String hostOnly = hostHeader.trim().toLowerCase(Locale.ROOT);
+            int colon = hostOnly.lastIndexOf(':');
+            if (colon >= 0) hostOnly = hostOnly.substring(0, colon);
+            if (!allowedHosts.contains(hostOnly)) return false;
+        }
+        String fetchSite = headers.get("sec-fetch-site");
+        if (fetchSite != null && "cross-site".equalsIgnoreCase(fetchSite.trim())) {
+            return false;
+        }
+        String origin = headers.get("origin");
+        if (origin != null && !origin.isBlank()) {
+            String trimmed = origin.trim();
+            if ("null".equalsIgnoreCase(trimmed)) return false;
+            try {
+                URI uri = URI.create(trimmed);
+                if (!"http".equalsIgnoreCase(uri.getScheme())) return false;
+                String originHost = uri.getHost();
+                if (originHost == null || !allowedHosts.contains(originHost.toLowerCase(Locale.ROOT))) return false;
+                if (uri.getPort() != PORT) return false;
+            } catch (Exception invalid) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static String extractMultipartBoundary(String contentType) {
+        if (contentType == null) return null;
+        String lower = contentType.trim().toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("multipart/form-data")) return null;
+        String[] params = contentType.split(";");
+        for (int i = 1; i < params.length; i++) {
+            String param = params[i].trim();
+            int eq = param.indexOf('=');
+            if (eq <= 0) continue;
+            if ("boundary".equals(param.substring(0, eq).trim().toLowerCase(Locale.ROOT))) {
+                String value = param.substring(eq + 1).trim();
+                if (value.startsWith("\"") && value.endsWith("\"") && value.length() >= 2) {
+                    value = value.substring(1, value.length() - 1);
+                }
+                if (value.isEmpty() || value.length() > 200 || value.contains("\r") || value.contains("\n")) {
+                    return null;
+                }
+                return value;
+            }
+        }
+        return null;
     }
     private static final class Part {String name;File file;Part(String n,File f){name=n;file=f;}}
     private static final class LimitedInput extends FilterInputStream {
         long remaining; final Context lctx;
         LimitedInput(InputStream in,long n,Context lctx){super(in);remaining=n;this.lctx=lctx;}
         @Override public int read() throws IOException {if(remaining==0)return -1;int c=super.read();if(c==-1)throw new EOFException(lctx.getString(R.string.server_upload_eof));remaining--;return c;}
+        @Override public int read(byte[] b,int off,int len) throws IOException {
+            if (len == 0) return 0;
+            if (remaining == 0) return -1;
+            int toRead = (int) Math.min(len, remaining);
+            int n = super.read(b, off, toRead);
+            if (n == -1) throw new EOFException(lctx.getString(R.string.server_upload_eof));
+            remaining -= n;
+            return n;
+        }
     }
-    private static List<Part> readParts(Context lctx, InputStream in,String boundary,File stage) throws IOException {
-        if(!line(lctx, in).equals("--"+boundary))throw new IOException(lctx.getString(R.string.server_upload_invalid));
-        byte[] marker=("\r\n--"+boundary).getBytes(StandardCharsets.US_ASCII);List<Part> parts=new ArrayList<>();boolean end=false;
-        while(!end) {
-            Map<String,String> headers=headers(lctx, in);String cd=headers.getOrDefault("content-disposition","");
-            java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?:^|;)\\s*filename=\"([^\"]*)\"").matcher(cd);
-            String name=m.find()?m.group(1):"";name=name.replace('\\','/');name=name.substring(name.lastIndexOf('/')+1);
-            File file=new File(stage,UUID.randomUUID()+".part");long size=0;
-            try(OutputStream dest=new BufferedOutputStream(new FileOutputStream(file),65536)) {
-                byte[] window=new byte[marker.length];int count=0,start=0;
-                while(true){int c=in.read();if(c<0)throw new EOFException(lctx.getString(R.string.server_upload_eof));
-                    if(count==marker.length){dest.write(window[start]);size++; if(size>MAX_FILE)throw new IOException(lctx.getString(R.string.server_file_too_large));start=(start+1)%marker.length;count--;}
-                    window[(start+count)%marker.length]=(byte)c;count++;
-                    if(count==marker.length){boolean match=true;for(int i=0;i<count;i++)if(window[(start+i)%marker.length]!=marker[i]){match=false;break;}if(match)break;}
-                }
+    private static List<Part> readParts(Context lctx, InputStream in, String boundary, File stage) throws IOException {
+        MultipartScanner scanner = new MultipartScanner(in);
+        if (!scanner.readLine(lctx).equals("--" + boundary))
+            throw new IOException(lctx.getString(R.string.server_upload_invalid));
+        byte[] marker = ("\r\n--" + boundary).getBytes(StandardCharsets.US_ASCII);
+        List<Part> parts = new ArrayList<>();
+        boolean end = false;
+        while (!end) {
+            Map<String, String> headers = scanner.readHeaders(lctx);
+            String cd = headers.getOrDefault("content-disposition", "");
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?:^|;)\\s*filename=\"([^\"]*)\"").matcher(cd);
+            String name = m.find() ? m.group(1) : "";
+            name = name.replace('\\', '/');
+            name = name.substring(name.lastIndexOf('/') + 1);
+            File file = new File(stage, UUID.randomUUID() + ".part");
+            try (OutputStream dest = new BufferedOutputStream(new FileOutputStream(file), 65536)) {
+                scanner.copyUntilMarker(lctx, dest, marker);
             }
-            int a=in.read(),b=in.read();if(a=='-'&&b=='-')end=true;else if(a!='\r'||b!='\n')throw new IOException(lctx.getString(R.string.server_boundary_corrupt));
-            if(!name.isEmpty())parts.add(new Part(name,file));else file.delete();
-            if(parts.size()>1000)throw new IOException(lctx.getString(R.string.server_too_many_files));
+            int a = scanner.readByte();
+            int b = scanner.readByte();
+            if (a == '-' && b == '-') end = true;
+            else if (a != '\r' || b != '\n')
+                throw new IOException(lctx.getString(R.string.server_boundary_corrupt));
+            if (!name.isEmpty()) parts.add(new Part(name, file));
+            else file.delete();
+            if (parts.size() > 1000) throw new IOException(lctx.getString(R.string.server_too_many_files));
         }
         return parts;
+    }
+
+    private static final class MultipartScanner {
+        private final InputStream src;
+        private final byte[] buf = new byte[65536];
+        private int pos = 0;
+        private int limit = 0;
+
+        MultipartScanner(InputStream src) { this.src = src; }
+
+        int readByte() throws IOException {
+            if (pos >= limit) {
+                int n = src.read(buf, 0, buf.length);
+                if (n < 0) return -1;
+                pos = 0;
+                limit = n;
+            }
+            return buf[pos++] & 0xff;
+        }
+
+        String readLine(Context lctx) throws IOException {
+            ByteArrayOutputStream b = new ByteArrayOutputStream();
+            int c, prev = -1;
+            while ((c = readByte()) != -1) {
+                if (c == '\n') {
+                    if (prev == '\r') {
+                        byte[] raw = b.toByteArray();
+                        return new String(raw, 0, raw.length - 1, StandardCharsets.UTF_8);
+                    }
+                    return b.toString("UTF-8");
+                }
+                b.write(c);
+                prev = c;
+                if (b.size() > 8192) throw new IOException(lctx.getString(R.string.server_header_too_long));
+            }
+            throw new EOFException(lctx.getString(R.string.server_upload_eof));
+        }
+
+        Map<String, String> readHeaders(Context lctx) throws IOException {
+            Map<String, String> h = new HashMap<>();
+            for (int i = 0; i < 64; i++) {
+                String row = readLine(lctx);
+                if (row.isEmpty()) return h;
+                int sep = row.indexOf(':');
+                if (sep > 0) h.put(row.substring(0, sep).trim().toLowerCase(Locale.ROOT), row.substring(sep + 1).trim());
+            }
+            throw new IOException(lctx.getString(R.string.server_headers_too_many));
+        }
+
+        void copyUntilMarker(Context lctx, OutputStream dest, byte[] marker) throws IOException {
+            long size = 0;
+            final int mlen = marker.length;
+            while (true) {
+                while (limit - pos < mlen) {
+                    int rem = limit - pos;
+                    if (rem > 0 && pos > 0) System.arraycopy(buf, pos, buf, 0, rem);
+                    pos = 0;
+                    limit = rem;
+                    int n = src.read(buf, limit, buf.length - limit);
+                    if (n < 0) throw new EOFException(lctx.getString(R.string.server_upload_eof));
+                    limit += n;
+                }
+                int match = indexOf(buf, pos, limit, marker);
+                if (match >= 0) {
+                    int chunk = match - pos;
+                    if (chunk > 0) {
+                        size += chunk;
+                        if (size > MAX_FILE) throw new IOException(lctx.getString(R.string.server_file_too_large));
+                        dest.write(buf, pos, chunk);
+                    }
+                    pos = match + mlen;
+                    return;
+                }
+                int safeEnd = limit - (mlen - 1);
+                int chunk = safeEnd - pos;
+                if (chunk > 0) {
+                    size += chunk;
+                    if (size > MAX_FILE) throw new IOException(lctx.getString(R.string.server_file_too_large));
+                    dest.write(buf, pos, chunk);
+                    pos = safeEnd;
+                }
+            }
+        }
+
+        private static int indexOf(byte[] hay, int start, int end, byte[] needle) {
+            byte first = needle[0];
+            int max = end - needle.length;
+            for (int i = start; i <= max; i++) {
+                if (hay[i] != first) continue;
+                boolean matched = true;
+                for (int j = 1; j < needle.length; j++) {
+                    if (hay[i + j] != needle[j]) {
+                        matched = false;
+                        break;
+                    }
+                }
+                if (matched) return i;
+            }
+            return -1;
+        }
     }
     private static final class ImportResult {
         int added, reused, failed, conflicts;
@@ -237,7 +441,11 @@ public final class PhoneTransferServer implements AutoCloseable {
     }
     private static boolean isAccompaniment(String name) { return name.toLowerCase(Locale.ROOT).endsWith(".instrumental.flac"); }
     private static String key(String name){return Normalizer.normalize(name.replaceFirst("\\.[^.]+$", ""),Normalizer.Form.NFC).toLowerCase(Locale.ROOT);}
-    private static String readText(Context lctx, File f)throws IOException {if(f.length()>2L*1024*1024)throw new IOException(lctx.getString(R.string.server_lyrics_too_large));try(FileInputStream in=new FileInputStream(f)){ByteArrayOutputStream out=new ByteArrayOutputStream(); byte[] b=new byte[8192]; int n; while((n=in.read(b))!=-1)out.write(b,0,n); byte[] data=out.toByteArray(); try { return StandardCharsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT).onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(data)).toString(); } catch(java.nio.charset.CharacterCodingException badUtf8) { return java.nio.charset.Charset.forName("GB18030").decode(java.nio.ByteBuffer.wrap(data)).toString(); }}}
+    private static String readText(Context lctx, File f) throws IOException {
+        if (f.length() > 2L * 1024 * 1024) throw new IOException(lctx.getString(R.string.server_lyrics_too_large));
+        byte[] data = Files.readAllBytes(f.toPath());
+        return LibraryRepository.decodeLyricsBytes(data);
+    }
     private static String normalizeLyrics(String text) {
         StringBuilder result=new StringBuilder();for(String line:text.split("\\r?\\n")) {if(line.startsWith("{"))try{JSONObject j=new JSONObject(line);long ms=j.getLong("t");JSONArray arr=j.getJSONArray("c");StringBuilder lyric=new StringBuilder();for(int i=0;i<arr.length();i++)lyric.append(arr.getJSONObject(i).optString("tx",""));line=String.format(Locale.ROOT,"[%02d:%02d.%03d]%s",ms/60000,ms/1000%60,ms%1000,lyric);}catch(Exception ignored){} result.append(line).append('\n');}return result.toString();
     }

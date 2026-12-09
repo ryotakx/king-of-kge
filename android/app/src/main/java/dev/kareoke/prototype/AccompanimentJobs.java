@@ -12,9 +12,16 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
 import android.os.SystemClock;
+import android.system.ErrnoException;
+import android.system.Os;
 import android.util.Log;
 import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutorService;
@@ -31,13 +38,68 @@ public final class AccompanimentJobs extends JobService {
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile JobParameters running;
 
-    @SuppressWarnings("deprecation")
+    private static File autoStateFile(Context context) {
+        return new File(context.getFilesDir(), "accompaniment-auto.state");
+    }
+
+    private static File transferMarkerFile(Context context) {
+        return new File(context.getCacheDir(), "computer-transfer-active");
+    }
+
+    private static File priorityTrackFile(Context context) {
+        return new File(context.getFilesDir(), "accompaniment-priority.track");
+    }
+
+    private static boolean hasPriorityTrack(Context context) {
+        File file = priorityTrackFile(context);
+        return file.isFile() && file.length() > 0;
+    }
+
+    private static String readAndClearPriorityTrack(Context context) {
+        File file = priorityTrackFile(context);
+        if (!file.isFile()) return null;
+        try {
+            String value = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).trim();
+            file.delete();
+            return value.isEmpty() ? null : value;
+        } catch (IOException ignored) {
+            file.delete();
+            return null;
+        }
+    }
+
+    private static void writeAtomicUtf8(File target, String content) {
+        File parent = target.getParentFile();
+        if (parent != null && !parent.isDirectory()) parent.mkdirs();
+        File staging = new File(target.getPath() + ".part");
+        try {
+            Files.write(staging.toPath(), content.getBytes(StandardCharsets.UTF_8));
+            try {
+                Os.rename(staging.getPath(), target.getPath());
+            } catch (ErrnoException ignored) {
+                Files.move(staging.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException error) {
+            Log.w(TAG, "cannot write state file " + target.getName(), error);
+            if (staging.isFile()) staging.delete();
+        }
+    }
+
     public static boolean autoEnabled(Context context) {
-        return context.getSharedPreferences("accompaniment-settings", Context.MODE_MULTI_PROCESS)
+        File state = autoStateFile(context);
+        if (state.isFile()) {
+            try {
+                String value = new String(Files.readAllBytes(state.toPath()), StandardCharsets.UTF_8).trim();
+                if (!value.isEmpty()) return !"0".equals(value);
+            } catch (IOException ignored) {
+            }
+        }
+        return context.getSharedPreferences("accompaniment-settings", Context.MODE_PRIVATE)
                 .getBoolean("auto_generate", true);
     }
 
     public static synchronized void setAutoEnabled(Context context, boolean enabled) {
+        writeAtomicUtf8(autoStateFile(context), enabled ? "1" : "0");
         context.getSharedPreferences("accompaniment-settings", Context.MODE_PRIVATE).edit()
                 .putBoolean("auto_generate", enabled).commit();
         if (enabled) request(context);
@@ -48,7 +110,8 @@ public final class AccompanimentJobs extends JobService {
     }
 
     static synchronized void request(Context context) {
-        if (computerTransferActive || !autoEnabled(context)) return;
+        if (computerTransferActive || isTransferMarkerActive(context)) return;
+        if (!autoEnabled(context) && !hasPriorityTrack(context)) return;
         JobScheduler scheduler = context.getSystemService(JobScheduler.class);
         if (scheduler == null) return;
         try {
@@ -66,15 +129,46 @@ public final class AccompanimentJobs extends JobService {
         }
     }
 
+    static synchronized void requestTrack(Context context, String trackId) {
+        if (trackId == null || trackId.isBlank()) return;
+        writeAtomicUtf8(priorityTrackFile(context), trackId);
+        request(context);
+    }
+
     static synchronized void beginComputerTransfer(Context context) {
         computerTransferActive = true;
+        writeAtomicUtf8(transferMarkerFile(context), Process.myPid() + "\n" + SystemClock.elapsedRealtime());
         JobScheduler scheduler = context.getSystemService(JobScheduler.class);
         if (scheduler != null) scheduler.cancel(JOB_ID);
     }
 
     static synchronized void endComputerTransfer(Context context) {
         computerTransferActive = false;
+        File marker = transferMarkerFile(context);
+        if (marker.isFile() && !marker.delete()) marker.deleteOnExit();
         request(context);
+    }
+
+    private static boolean isTransferMarkerActive(Context context) {
+        File marker = transferMarkerFile(context);
+        if (!marker.isFile()) return false;
+        try {
+            String raw = new String(Files.readAllBytes(marker.toPath()), StandardCharsets.UTF_8).trim();
+            String[] lines = raw.split("\\R");
+            if (lines.length >= 2) {
+                int pid = Integer.parseInt(lines[0].trim());
+                long startedAt = Long.parseLong(lines[1].trim());
+                long age = SystemClock.elapsedRealtime() - startedAt;
+                if (age >= 0 && age < 30L * 60_000L) {
+                    if (pid == Process.myPid() || new File("/proc/" + pid).isDirectory()) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        if (marker.isFile() && !marker.delete()) marker.deleteOnExit();
+        return false;
     }
 
     static String permission(Context context) {
@@ -87,7 +181,9 @@ public final class AccompanimentJobs extends JobService {
     }
 
     @Override public boolean onStartJob(JobParameters parameters) {
-        if (!autoEnabled(this)) return false;
+        LocaleUtil.init(this);
+        if (isTransferMarkerActive(this)) return false;
+        if (!autoEnabled(this) && !hasPriorityTrack(this)) return false;
         running = parameters;
         worker.execute(() -> run(parameters));
         return true;
@@ -118,6 +214,7 @@ public final class AccompanimentJobs extends JobService {
                     while (track != null && running == job) {
                         tried.add(track.id);
                         retry |= !generate(job, model, library, track, attempts);
+                        if (!autoEnabled(this)) break;
                         track = nextTrack(library, attempts, tried);
                     }
                 }
@@ -139,9 +236,21 @@ public final class AccompanimentJobs extends JobService {
     }
 
     private TrackEntity nextTrack(LibraryRepository library, SharedPreferences attempts, Set<String> tried) {
+        String priorityId = readAndClearPriorityTrack(this);
         String currentId = library.currentTrackIdBlocking();
+        List<TrackEntity> allTracks = library.listTracksBlocking();
+        if (priorityId != null) {
+            for (TrackEntity track : allTracks) {
+                if (priorityId.equals(track.id) && !LibraryRepository.isAccompanimentName(track.displayName)
+                        && !tried.contains(track.id) && !LibraryRepository.accompanimentFile(this, track.id).isFile()) {
+                    attempts.edit().remove(attemptKey(track)).apply();
+                    return track;
+                }
+            }
+        }
+        if (!autoEnabled(this)) return null;
         TrackEntity next = null;
-        for (TrackEntity track : library.listTracksBlocking()) {
+        for (TrackEntity track : allTracks) {
             if (LibraryRepository.isAccompanimentName(track.displayName) || tried.contains(track.id) || LibraryRepository.accompanimentFile(this, track.id).isFile() ||
                     attempts.getInt(attemptKey(track), 0) >= MAX_ATTEMPTS) continue;
             if (track.id.equals(currentId)) return track;

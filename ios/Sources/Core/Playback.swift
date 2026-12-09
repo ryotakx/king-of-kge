@@ -1,12 +1,13 @@
 import AVFoundation
 import Foundation
+import KareokeCore
 import MediaPlayer
 import Observation
 
 private final class AudioRing: @unchecked Sendable {
     let pointer: OpaquePointer
     init() throws {
-        guard let pointer = kAudioRingOpen() else { throw LibraryError("无法分配播放缓冲区。") }
+        guard let pointer = kAudioRingOpen() else { throw LibraryError(LBG("err.playback.ring_open")) }
         self.pointer = pointer
     }
     deinit { kAudioRingClose(pointer) }
@@ -15,31 +16,36 @@ private final class AudioRing: @unchecked Sendable {
 private final class AudioSegment: @unchecked Sendable {
     let start: UInt64
     let end: UInt64
-    let speed: Double
     let includesA: Bool
     let graph = AVAudioEngine()
 
     private let audio: OpaquePointer
     private let ring: AudioRing
     private let queue = DispatchQueue(label: "io.github.ryotakx.kingofkge.ios.audio", qos: .userInitiated)
+    private let stateLock = NSLock()
+    private var anchorSource: UInt64
+    private var anchorConsumed: UInt64 = 0
+    private var anchorSpeed: Double
     private var timer: DispatchSourceTimer?
     private var renderResult: Int32 = 0
 
     init(track: PlayableSong, practice: Practice, start: UInt64, end: UInt64) throws {
         self.start = start
         self.end = end
-        speed = practice.speed
+        anchorSource = start
+        anchorSpeed = practice.speed
         includesA = practice.enabled && start <= practice.a
         ring = try AudioRing()
         var info = KAudioInfo()
-        guard let opened = kAudioOpen(track.audio.path, &info) else { throw LibraryError("无法读取此曲目的音频。") }
+        guard let opened = kAudioOpen(track.audio.path, &info) else { throw LibraryError(LBG("err.playback.open_audio")) }
         do {
             if let companion = track.accompaniment,
-               !kAudioAttach(opened, companion.path) { throw LibraryError("无法读取此曲目的伴奏。") }
+               !kAudioAttach(opened, companion.path) { throw LibraryError(LBG("err.playback.open_accompaniment")) }
             kAudioSetMix(opened, Float(practice.mix))
+            kAudioSetVocalSolo(opened, practice.vocalSolo)
             guard kAudioConfigure(opened, start, end, practice.pitch, practice.speed),
                   let format = AVAudioFormat(standardFormatWithSampleRate: Double(info.sampleRate), channels: 2) else {
-                throw LibraryError("无法设置播放区间。")
+                throw LibraryError(LBG("err.playback.configure"))
             }
             let buffer = ring
             let node = AVAudioSourceNode(format: format) { _, _, frames, buffers in
@@ -62,10 +68,10 @@ private final class AudioSegment: @unchecked Sendable {
     }
 
     func begin(onComplete: @escaping @MainActor (Bool) -> Void) throws {
-        let worker = DispatchSource.makeTimerSource(queue: queue)
         renderResult = kAudioRingFill(ring.pointer, audio)
-        guard renderResult != -2 else { throw LibraryError("读取音频数据失败。") }
+        guard renderResult != -2 else { throw LibraryError(LBG("err.playback.read_data")) }
         try graph.start()
+        let worker = DispatchSource.makeTimerSource(queue: queue)
         worker.schedule(deadline: .now(), repeating: .milliseconds(6), leeway: .milliseconds(2))
         worker.setEventHandler { [weak self] in
             guard let self else { return }
@@ -87,6 +93,25 @@ private final class AudioSegment: @unchecked Sendable {
         }
     }
 
+    func setVocalSolo(_ enabled: Bool) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            kAudioSetVocalSolo(audio, enabled)
+        }
+    }
+
+    func setPitchAndSpeed(pitch: Double, speed: Double) -> Bool {
+        guard kAudioSetPitchAndSpeed(audio, pitch, speed) else { return false }
+        stateLock.lock()
+        let consumed = kAudioRingConsumed(ring.pointer)
+        let delta = consumed >= anchorConsumed ? consumed - anchorConsumed : 0
+        anchorSource = min(end, anchorSource + UInt64(Double(delta) * anchorSpeed))
+        anchorConsumed = consumed
+        anchorSpeed = speed
+        stateLock.unlock()
+        return true
+    }
+
     func attach(_ url: URL) {
         queue.async { [weak self] in
             guard let self else { return }
@@ -95,8 +120,11 @@ private final class AudioSegment: @unchecked Sendable {
     }
 
     var position: UInt64 {
+        stateLock.lock()
+        defer { stateLock.unlock() }
         let frames = kAudioRingConsumed(ring.pointer)
-        return min(end, start + UInt64(Double(frames) * speed))
+        let delta = frames >= anchorConsumed ? frames - anchorConsumed : 0
+        return min(end, anchorSource + UInt64(Double(delta) * anchorSpeed))
     }
 }
 
@@ -116,6 +144,7 @@ private final class AudioSegment: @unchecked Sendable {
     @ObservationIgnored private var sessionConfigured = false
     @ObservationIgnored private var observersRegistered = false
     @ObservationIgnored private var pausedByInterruption = false
+    @ObservationIgnored private var configObserver: NSObjectProtocol?
 
     var active: Bool { playing || waiting }
 
@@ -147,6 +176,8 @@ private final class AudioSegment: @unchecked Sendable {
         guard track?.song.id == current.song.id else { return }
         if let accompaniment = current.accompaniment, track?.accompaniment != accompaniment {
             segment?.attach(accompaniment)
+            segment?.setMix(practice.mix)
+            segment?.setVocalSolo(practice.vocalSolo)
         }
         track = current
     }
@@ -196,18 +227,27 @@ private final class AudioSegment: @unchecked Sendable {
 
     func pitch(_ value: Double) {
         practice.pitch = value
-        updateSound()
+        if let segment, playing, !segment.setPitchAndSpeed(pitch: practice.pitch, speed: practice.speed) {
+            restartSegment()
+        }
     }
 
     func speed(_ value: Double) {
         practice.speed = value
-        updateSound()
+        if let segment, playing, !segment.setPitchAndSpeed(pitch: practice.pitch, speed: practice.speed) {
+            restartSegment()
+        }
         updateNowPlaying()
     }
 
     func mix(_ value: Double) {
         practice.mix = value
         segment?.setMix(value)
+    }
+
+    func vocalSolo(_ enabled: Bool) {
+        practice.vocalSolo = enabled
+        segment?.setVocalSolo(enabled)
     }
 
     func setRange(a: UInt64, b: UInt64) {
@@ -276,7 +316,7 @@ private final class AudioSegment: @unchecked Sendable {
         if wasActive { play(from: practice.position) }
     }
 
-    private func updateSound() {
+    private func restartSegment() {
         guard let segment, playing else { return }
         play(from: segment.position, includesA: segment.includesA)
     }
@@ -287,6 +327,10 @@ private final class AudioSegment: @unchecked Sendable {
         pending = nil
         clock?.invalidate()
         clock = nil
+        if let configObserver {
+            NotificationCenter.default.removeObserver(configObserver)
+            self.configObserver = nil
+        }
         segment?.graph.stop()
         segment = nil
         waiting = false
@@ -317,6 +361,16 @@ private final class AudioSegment: @unchecked Sendable {
         do {
             let current = try AudioSegment(track: track, practice: practice, start: frame, end: end)
             segment = current
+            configObserver = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange,
+                object: current.graph,
+                queue: .main
+            ) { [weak self, weak current] _ in
+                Task { @MainActor in
+                    guard let self, let current, self.playing, self.segment === current else { return }
+                    self.restartSegment()
+                }
+            }
             try current.begin { [weak self, weak current] succeeded in
                 guard let self, let current, self.generation == expected else { return }
                 self.complete(current, succeeded: succeeded, includesA: includesA ?? current.includesA)
@@ -340,7 +394,7 @@ private final class AudioSegment: @unchecked Sendable {
         practice.position = succeeded ? current.end : current.position
         stopSegment()
         guard succeeded else {
-            failure = "音频读取中断。"
+            failure = L("playback.err.interrupted")
             updateNowPlaying()
             return
         }
@@ -387,8 +441,8 @@ private final class AudioSegment: @unchecked Sendable {
                 switch type {
                 case .began:
                     if self.active {
-                        self.pausedByInterruption = true
                         self.pause()
+                        self.pausedByInterruption = true
                         self.statusNotice = L("playback.audio_interrupted")
                     }
                 case .ended:
@@ -420,7 +474,7 @@ private final class AudioSegment: @unchecked Sendable {
                     self.statusNotice = L("playback.route_disconnected")
                 } else if reason == .newDeviceAvailable && self.playing {
                     // Rebuild graph on route sample rate change to keep pitch/timing clean.
-                    self.updateSound()
+                    self.restartSegment()
                 }
             }
         }

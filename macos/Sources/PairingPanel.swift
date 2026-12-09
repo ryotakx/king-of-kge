@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage.CIFilterBuiltins
+import KareokeCore
 import SwiftUI
 
 struct PairingPanel: View {

@@ -1,3 +1,4 @@
+import KareokeCore
 import SwiftUI
 
 struct VocalMixSheetView: View {
@@ -6,6 +7,7 @@ struct VocalMixSheetView: View {
     @Binding var preferredHalfMicPercent: Int
 
     @State private var vocalPercent: Int
+    @State private var vocalSolo: Bool
     @State private var lastDispatch = Date.distantPast
 
     init(app: AppState, palette: Palette, preferredHalfMicPercent: Binding<Int>) {
@@ -14,12 +16,21 @@ struct VocalMixSheetView: View {
         self._preferredHalfMicPercent = preferredHalfMicPercent
         let initial = VocalMixHelper.vocalPercent(fromMix: app.player.practice.mix)
         _vocalPercent = State(initialValue: initial)
+        _vocalSolo = State(initialValue: app.player.practice.vocalSolo)
     }
 
     private var modeSelection: Binding<Int> {
         Binding(
-            get: { VocalMixHelper.modeIndex(for: vocalPercent) },
+            get: { VocalMixHelper.modeIndex(for: vocalPercent, vocalSolo: vocalSolo) },
             set: { idx in
+                if idx == 3 {
+                    vocalSolo = true
+                    app.player.vocalSolo(true)
+                    Task { await app.remember() }
+                    return
+                }
+                vocalSolo = false
+                app.player.vocalSolo(false)
                 if idx == 0 {
                     vocalPercent = 100
                 } else if idx == 1 {
@@ -54,7 +65,8 @@ struct VocalMixSheetView: View {
                 items: [
                     .init(id: 0, title: L("mix.original")),
                     .init(id: 1, title: L("mix.half_mic")),
-                    .init(id: 2, title: L("mix.pure"))
+                    .init(id: 2, title: L("mix.pure")),
+                    .init(id: 3, title: L("mix.vocal_solo"))
                 ],
                 selection: modeSelection,
                 palette: palette,
@@ -67,10 +79,10 @@ struct VocalMixSheetView: View {
                         .font(.system(size: 13.5))
                         .foregroundStyle(palette.secondary)
                     Spacer()
-                    Text(VocalMixHelper.readoutLabel(for: vocalPercent))
+                    Text(VocalMixHelper.readoutLabel(for: vocalPercent, vocalSolo: vocalSolo))
                         .font(.system(size: 15, weight: .bold))
                         .monospacedDigit()
-                        .foregroundStyle(vocalPercent == 100 ? palette.ink : palette.primary)
+                        .foregroundStyle(!vocalSolo && vocalPercent == 100 ? palette.ink : palette.primary)
                 }
 
                 MorandiSlider(
@@ -80,6 +92,10 @@ struct VocalMixSheetView: View {
                             let next = VocalMixHelper.clampVocalPercent(Int(raw.rounded()))
                             if next != vocalPercent && (next == 0 || next == 100 || next == VocalMixHelper.defaultHalfMicPercent) {
                                 Haptics.tick()
+                            }
+                            if vocalSolo {
+                                vocalSolo = false
+                                app.player.vocalSolo(false)
                             }
                             vocalPercent = next
                             if next > 0 && next < 100 {
@@ -101,6 +117,7 @@ struct VocalMixSheetView: View {
                         }
                     }
                 )
+                .opacity(vocalSolo ? 0.55 : 1)
 
                 HStack {
                     Text(L("mix.end.pure"))
@@ -113,9 +130,13 @@ struct VocalMixSheetView: View {
 
                 HStack(spacing: 6) {
                     ForEach(VocalMixHelper.presets, id: \.self) { preset in
-                        let active = preset == vocalPercent
+                        let active = !vocalSolo && preset == vocalPercent
                         Button {
                             Haptics.tick()
+                            if vocalSolo {
+                                vocalSolo = false
+                                app.player.vocalSolo(false)
+                            }
                             vocalPercent = preset
                             if preset > 0 && preset < 100 {
                                 preferredHalfMicPercent = preset
@@ -133,6 +154,7 @@ struct VocalMixSheetView: View {
                         .buttonStyle(SpringPressButtonStyle())
                     }
                 }
+                .opacity(vocalSolo ? 0.55 : 1)
             }
             .padding(16)
             .background(palette.surfaceVariant, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -143,7 +165,7 @@ struct VocalMixSheetView: View {
         .padding(.top, 20)
         .padding(.bottom, 16)
         .background(palette.bg)
-        .presentationDetents([.height(335)])
+        .presentationDetents([.height(355)])
         .presentationDragIndicator(.visible)
         .presentationBackground(palette.bg)
         .presentationCornerRadius(28)

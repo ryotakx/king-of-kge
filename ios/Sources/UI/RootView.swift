@@ -1,4 +1,5 @@
 import Combine
+import KareokeCore
 import SwiftUI
 
 struct RootView: View {
@@ -142,6 +143,8 @@ struct RootView: View {
                 RenameSongSheetView(app: app, song: song, palette: palette)
             case .deleteConfirm(let song):
                 DeleteConfirmSheetView(app: app, song: song, palette: palette)
+            case .deleteLyricsConfirm(let song):
+                DeleteLyricsConfirmSheetView(app: app, song: song, palette: palette)
             case .devicePairing:
                 DevicePairingSheetView(app: app, palette: palette)
             case .browserTransfer:
@@ -187,7 +190,10 @@ private struct MiniPlayerBarView: View {
             parts.append(L("mini.default_sub"))
         }
         if song.accompaniment != nil {
-            let mixBadge = VocalMixHelper.miniPlayerBadge(for: VocalMixHelper.vocalPercent(fromMix: player.practice.mix))
+            let mixBadge = VocalMixHelper.miniPlayerBadge(
+                for: VocalMixHelper.vocalPercent(fromMix: player.practice.mix),
+                vocalSolo: player.practice.vocalSolo
+            )
             if !mixBadge.isEmpty { parts.append(mixBadge) }
         }
         if player.practice.enabled {

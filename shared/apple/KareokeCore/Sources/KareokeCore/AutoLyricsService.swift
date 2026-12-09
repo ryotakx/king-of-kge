@@ -1,13 +1,20 @@
 import CryptoKit
 import Foundation
 
-enum ManualFetchKind: Equatable, Sendable {
+public protocol LyricsLibraryStore: Actor {
+    func song(_ id: String) -> Song?
+    func storeAutoLyrics(_ text: String, for songID: String) throws -> Bool
+    func hasAnyRomaji(for song: Song) -> Bool
+    func saveAutoRomaji(_ lines: [String: String], source: String, for songID: String) throws -> Bool
+}
+
+public enum ManualFetchKind: Equatable, Sendable {
     case none
     case lyrics
     case romaji
 }
 
-enum ManualFetchOutcome: Equatable, Sendable {
+public enum ManualFetchOutcome: Equatable, Sendable {
     case lyricsAndRomajiAdded
     case lyricsAdded
     case romajiAdded
@@ -17,7 +24,7 @@ enum ManualFetchOutcome: Equatable, Sendable {
     case alreadyComplete
 }
 
-enum JapaneseDetector {
+public enum JapaneseDetector {
     private static let timestampRegex = try! NSRegularExpression(pattern: #"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]"#)
     private static let tagRegex = try! NSRegularExpression(pattern: #"^\[(?:ti|ar|al|by|offset|re|ve|length|tool):.*\]$"#, options: [.caseInsensitive])
     private static let creditRegex = try! NSRegularExpression(
@@ -25,7 +32,7 @@ enum JapaneseDetector {
         options: [.caseInsensitive]
     )
 
-    static func isCreditOrMetaLine(_ rawLine: String) -> Bool {
+    public static func isCreditOrMetaLine(_ rawLine: String) -> Bool {
         let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty || trimmed.hasPrefix("{") { return true }
         let fullRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
@@ -37,13 +44,13 @@ enum JapaneseDetector {
         return creditRegex.firstMatch(in: stripped, range: strippedRange) != nil
     }
 
-    static func isJapaneseLyrics(_ rawText: String) -> Bool {
+    public static func isJapaneseLyrics(_ rawText: String) -> Bool {
         guard !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         var kanaCount = 0
         var hangulCount = 0
         var letterCount = 0
-        let cleaned = rawText.replacingOccurrences(of: "\u{FEFF}", with: "")
-        for lineSub in cleaned.split(whereSeparator: \.isNewline) {
+        let normalized = Lyrics.parseText(rawText).normalized
+        for lineSub in normalized.split(whereSeparator: \.isNewline) {
             let trimmed = String(lineSub).trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty || trimmed.hasPrefix("{") { continue }
             let fullRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
@@ -68,7 +75,7 @@ enum JapaneseDetector {
         return kanaCount >= 8 && letterCount > 0 && Double(kanaCount) / Double(letterCount) >= 0.08 && kanaCount > hangulCount
     }
 
-    static func containsJapaneseChar(_ text: String) -> Bool {
+    public static func containsJapaneseChar(_ text: String) -> Bool {
         text.unicodeScalars.contains { isKana($0.value) || isIdeograph($0.value) }
     }
 
@@ -86,24 +93,36 @@ enum JapaneseDetector {
     }
 }
 
-enum RomajiStore {
-    static let maxBytes = 512 * 1024
+public enum RomajiStore {
+    public static let maxBytes = 512 * 1024
 
-    static func fileURL(for songID: String, in directory: URL) throws -> URL {
+    public struct Payload: Codable, Equatable, Sendable {
+        public let version: Int
+        public let source: String?
+        public let lines: [String: String]
+
+        public init(version: Int, source: String?, lines: [String: String]) {
+            self.version = version
+            self.source = source
+            self.lines = lines
+        }
+    }
+
+    public static func fileURL(for songID: String, in directory: URL) throws -> URL {
         guard !songID.isEmpty, !songID.contains("/"), !songID.contains("\\"), !songID.contains("..") else {
             throw LibraryError("Invalid song ID")
         }
         return directory.appendingPathComponent(songID + ".json")
     }
 
-    static func exists(for songID: String, in directory: URL) -> Bool {
+    public static func exists(for songID: String, in directory: URL) -> Bool {
         guard let url = try? fileURL(for: songID, in: directory),
               let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
               let size = (attrs[.size] as? NSNumber)?.intValue else { return false }
         return size > 0 && size <= maxBytes
     }
 
-    static func save(lines: [String: String], source: String = "netease", for songID: String, in directory: URL) throws {
+    public static func save(lines: [String: String], source: String = "netease", for songID: String, in directory: URL) throws {
         var cleaned: [String: String] = [:]
         for (k, v) in lines {
             let val = v.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -116,7 +135,7 @@ enum RomajiStore {
         try writeAtomic(data, for: songID, in: directory)
     }
 
-    static func saveValidatedPeerData(_ data: Data, for songID: String, in directory: URL) throws {
+    public static func saveValidatedPeerData(_ data: Data, for songID: String, in directory: URL) throws {
         guard !data.isEmpty, data.count <= maxBytes else { throw LibraryError("Invalid romaji size") }
         guard String(data: data, encoding: .utf8) != nil else { throw LibraryError("Invalid UTF-8 romaji") }
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -132,7 +151,7 @@ enum RomajiStore {
         try writeAtomic(data, for: songID, in: directory)
     }
 
-    static func loadAssets(for songID: String, in directory: URL) -> Lyrics.RomajiAssets? {
+    public static func loadAssets(for songID: String, in directory: URL) -> Lyrics.RomajiAssets? {
         guard let url = try? fileURL(for: songID, in: directory),
               let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
               let size = (attrs[.size] as? NSNumber)?.intValue,
@@ -154,12 +173,12 @@ enum RomajiStore {
         return Lyrics.RomajiAssets(lines: lines, aligned: aligned)
     }
 
-    static func delete(for songID: String, in directory: URL) {
+    public static func delete(for songID: String, in directory: URL) {
         guard let url = try? fileURL(for: songID, in: directory) else { return }
         try? FileManager.default.removeItem(at: url)
     }
 
-    static func serializeCanonical(source: String, lines: [String: String]) -> String {
+    public static func serializeCanonical(source: String, lines: [String: String]) -> String {
         let sortedKeys = lines.keys.sorted { $0.compare($1, options: .literal) == .orderedAscending }
         var out = "{\"version\":1,\"source\":" + quoteJSON(source) + ",\"lines\":{"
         for (idx, key) in sortedKeys.enumerated() {
@@ -206,13 +225,13 @@ enum RomajiStore {
     }
 }
 
-enum RomajiAligner {
+public enum RomajiAligner {
     private static let pairToleranceMs: Int64 = 50
     private static let fallbackToleranceMs: Int64 = 1500
     private static let minMatchedLines = 3
     private static let minCoverageRatio = 0.40
 
-    static func normalizeLyricLine(_ text: String) -> String {
+    public static func normalizeLyricLine(_ text: String) -> String {
         let nfkc = text.precomposedStringWithCompatibilityMapping.lowercased()
         var scalars = String.UnicodeScalarView()
         for scalar in nfkc.unicodeScalars {
@@ -223,18 +242,18 @@ enum RomajiAligner {
         return String(scalars)
     }
 
-    static func cleanRomaji(_ text: String) -> String {
+    public static func cleanRomaji(_ text: String) -> String {
         text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    static func extractLyricLines(_ lyrics: Lyrics) -> [Lyrics.Line] {
+    public static func extractLyricLines(_ lyrics: Lyrics) -> [Lyrics.Line] {
         let parsed = lyrics.lines()
         let timed = parsed.filter { $0.time != nil }
         if !timed.isEmpty { return timed }
         return parsed.filter { !JapaneseDetector.isCreditOrMetaLine($0.text) }
     }
 
-    static func align(localLines: [Lyrics.Line], neteaseLrc: String, neteaseRomalrc: String) -> [String: String] {
+    public static func align(localLines: [Lyrics.Line], neteaseLrc: String, neteaseRomalrc: String) -> [String: String] {
         guard !localLines.isEmpty,
               !neteaseRomalrc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [:] }
         let neLrc = Lyrics.parseText(neteaseLrc).lines().filter { $0.time != nil }
@@ -310,7 +329,7 @@ enum RomajiAligner {
     }
 }
 
-enum LyricsFetcher {
+public enum LyricsFetcher {
     private static let timeoutSeconds: TimeInterval = 8
     private static let maxResponseBytes = 2 * 1024 * 1024
     private static let unsearchableRegex = try! NSRegularExpression(pattern: #"^(?:track|audio|recording|song|untitled)[\s_-]*\d*$"#, options: [.caseInsensitive])
@@ -322,18 +341,18 @@ enum LyricsFetcher {
         "live", "现场", "現場", "cover", "翻唱", "instrumental", "伴奏", "offvocal", "karaoke", "remix", "dj", "acoustic"
     ]
 
-    struct FetchLyricsResult {
-        let lyricsText: String?
-        let source: String?
-        let isSynced: Bool
-        let neteaseLrc: String?
-        let neteaseRomalrc: String?
-        let networkOrRateLimitError: Bool
+    public struct FetchLyricsResult: Sendable {
+        public let lyricsText: String?
+        public let source: String?
+        public let isSynced: Bool
+        public let neteaseLrc: String?
+        public let neteaseRomalrc: String?
+        public let networkOrRateLimitError: Bool
     }
 
-    struct FetchRomajiResult {
-        let lines: [String: String]
-        let networkOrRateLimitError: Bool
+    public struct FetchRomajiResult: Sendable {
+        public let lines: [String: String]
+        public let networkOrRateLimitError: Bool
     }
 
     private struct BlockedError: Error {}
@@ -343,7 +362,7 @@ enum LyricsFetcher {
         let dict: [String: Any]
     }
 
-    static func isSearchableTitle(_ title: String) -> Bool {
+    public static func isSearchableTitle(_ title: String) -> Bool {
         let clean = title.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return false }
         let range = NSRange(clean.startIndex..<clean.endIndex, in: clean)
@@ -351,7 +370,7 @@ enum LyricsFetcher {
         return clean.unicodeScalars.contains { CharacterSet.letters.contains($0) }
     }
 
-    static func normalizeForMatch(_ text: String) -> String {
+    public static func normalizeForMatch(_ text: String) -> String {
         var nfkc = text.precomposedStringWithCompatibilityMapping
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
@@ -366,7 +385,7 @@ enum LyricsFetcher {
         return nfkc.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    static func extractVersionTags(_ text: String) -> Set<String> {
+    public static func extractVersionTags(_ text: String) -> Set<String> {
         let nfkc = text.precomposedStringWithCompatibilityMapping.lowercased()
         var tags = Set<String>()
         if nfkc.replacingOccurrences(of: " ", with: "").contains("offvocal") {
@@ -382,7 +401,7 @@ enum LyricsFetcher {
         return tags
     }
 
-    static func artistTokens(_ artist: String) -> [String] {
+    public static func artistTokens(_ artist: String) -> [String] {
         let nfkc = artist.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !nfkc.isEmpty else { return [] }
         let replaced = nfkc
@@ -394,8 +413,8 @@ enum LyricsFetcher {
             .filter { !$0.isEmpty }
     }
 
-    static func scoreCandidate(localTitle: String, localArtist: String, localDurationSec: Double,
-                               candTitle: String, candArtist: String, candDurationSec: Double) -> Double {
+    public static func scoreCandidate(localTitle: String, localArtist: String, localDurationSec: Double,
+                                      candTitle: String, candArtist: String, candDurationSec: Double) -> Double {
         guard !candTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return -1 }
 
         if localDurationSec > 0 && candDurationSec > 0 {
@@ -444,7 +463,7 @@ enum LyricsFetcher {
         return titleScore
     }
 
-    static func isValidLyricsContent(_ rawLyrics: String) -> Bool {
+    public static func isValidLyricsContent(_ rawLyrics: String) -> Bool {
         let trimmed = rawLyrics.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         let normalized = Lyrics.parseText(trimmed).normalized
@@ -465,7 +484,7 @@ enum LyricsFetcher {
         return validLines >= 3 && totalChars >= 20
     }
 
-    static func looksBilingualOrNoisyLyrics(_ syncedLyrics: String) -> Bool {
+    public static func looksBilingualOrNoisyLyrics(_ syncedLyrics: String) -> Bool {
         let timed = Lyrics.parseText(syncedLyrics).lines().filter { $0.time != nil }
         guard timed.count >= 4 else { return false }
         var sameTs = 0
@@ -481,7 +500,7 @@ enum LyricsFetcher {
         return sameTs * 5 >= timed.count || arrowLines >= 3
     }
 
-    static func fetchLyrics(title: String, artist: String, durationSec: Double) async -> FetchLyricsResult {
+    public static func fetchLyrics(title: String, artist: String, durationSec: Double) async -> FetchLyricsResult {
         guard isSearchableTitle(title) else {
             return FetchLyricsResult(lyricsText: nil, source: nil, isSynced: false,
                                      neteaseLrc: nil, neteaseRomalrc: nil, networkOrRateLimitError: false)
@@ -538,8 +557,8 @@ enum LyricsFetcher {
                                  neteaseLrc: nil, neteaseRomalrc: nil, networkOrRateLimitError: hadError)
     }
 
-    static func fetchNeteaseRomaji(title: String, artist: String, durationSec: Double,
-                                   localLines: [Lyrics.Line]) async -> FetchRomajiResult {
+    public static func fetchNeteaseRomaji(title: String, artist: String, durationSec: Double,
+                                          localLines: [Lyrics.Line]) async -> FetchRomajiResult {
         guard isSearchableTitle(title), !localLines.isEmpty else {
             return FetchRomajiResult(lines: [:], networkOrRateLimitError: false)
         }
@@ -563,7 +582,7 @@ enum LyricsFetcher {
     }
 
     private static func queryLrclib(title: String, artist: String, durationSec: Double) async throws -> [ScoredCandidate] {
-        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.5.0"
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.6.0"
         let ua = "KingOfKge/\(version) (https://github.com/ryotakx/king-of-kge)"
         let primaryArtist = artistTokens(artist).first ?? ""
         var out: [ScoredCandidate] = []
@@ -627,7 +646,8 @@ enum LyricsFetcher {
         guard let url = comps.url else { return [] }
         let (status, data) = try await httpGet(url, userAgent: "Mozilla/5.0", referer: "https://music.163.com/")
         guard status == 200, let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
-        if let code = (root["code"] as? NSNumber)?.intValue, code == 406 || code == 429 || code >= 500 {
+        if let code = (root["code"] as? NSNumber)?.intValue,
+           code == -460 || code == 406 || code == 429 || code >= 500 {
             throw BlockedError()
         }
         guard let result = root["result"] as? [String: Any], let songs = result["songs"] as? [[String: Any]] else { return [] }
@@ -649,7 +669,8 @@ enum LyricsFetcher {
         guard let url = comps.url else { return nil }
         let (status, data) = try await httpGet(url, userAgent: "Mozilla/5.0", referer: "https://music.163.com/")
         guard status == 200, let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        if let code = (root["code"] as? NSNumber)?.intValue, code == 406 || code == 429 || code >= 500 {
+        if let code = (root["code"] as? NSNumber)?.intValue,
+           code == -460 || code == 406 || code == 429 || code >= 500 {
             throw BlockedError()
         }
         return root
@@ -732,11 +753,13 @@ enum LyricsFetcher {
     }
 }
 
-actor AutoLyricsCoordinator {
+public actor AutoLyricsCoordinator {
     private var inFlight: Set<String> = []
 
-    func enqueueAuto(songIDs: [String], library: TrackLibrary,
-                     onSongEnriched: @escaping @MainActor (String, Bool, Bool) async -> Void) {
+    public init() {}
+
+    public func enqueueAuto(songIDs: [String], library: any LyricsLibraryStore,
+                            onSongEnriched: @escaping @MainActor (String, Bool, Bool) async -> Void) {
         let accepted = songIDs.filter { !$0.isEmpty && inFlight.insert($0).inserted }
         guard !accepted.isEmpty else { return }
 
@@ -760,7 +783,7 @@ actor AutoLyricsCoordinator {
         }
     }
 
-    func fetchManual(songID: String, library: TrackLibrary) async -> ManualFetchOutcome {
+    public func fetchManual(songID: String, library: any LyricsLibraryStore) async -> ManualFetchOutcome {
         let before = await library.song(songID)
         let hadLyrics = before?.lyrics != nil
         let result = await processSong(songID, library: library)
@@ -784,7 +807,7 @@ actor AutoLyricsCoordinator {
         let alreadyComplete: Bool
     }
 
-    private func processSong(_ id: String, library: TrackLibrary) async -> ProcessResult {
+    private func processSong(_ id: String, library: any LyricsLibraryStore) async -> ProcessResult {
         guard var song = await library.song(id) else { return .empty }
         var lyricsAdded = false
         var romajiAdded = false
@@ -810,7 +833,7 @@ actor AutoLyricsCoordinator {
         guard let currentLyrics = song.lyrics else {
             return ProcessResult(lyricsAdded: false, romajiAdded: false, networkError: networkError, alreadyComplete: false)
         }
-        guard JapaneseDetector.isJapaneseLyrics(currentLyrics.raw) else {
+        guard JapaneseDetector.isJapaneseLyrics(currentLyrics.normalized) else {
             return ProcessResult(lyricsAdded: lyricsAdded, romajiAdded: false, networkError: networkError, alreadyComplete: !lyricsAdded)
         }
         if await library.hasAnyRomaji(for: song) {

@@ -26,4 +26,16 @@ public class AppUpdaterTest {
         assertEquals(digestB, AppUpdater.parseSha256Sum(content, "KingOfKge-1.4.0-macos-arm64.dmg"));
         assertNull(AppUpdater.parseSha256Sum(content, "missing.apk"));
     }
+
+    @Test
+    public void isTrustedGithubUrlAllowsOnlyGithubHttpsHosts() {
+        assertTrue(AppUpdater.isTrustedGithubUrl("https://api.github.com/repos/ryotakx/king-of-kge/releases/latest"));
+        assertTrue(AppUpdater.isTrustedGithubUrl("https://github.com/ryotakx/king-of-kge/releases/download/v1.5.0/app.apk"));
+        assertTrue(AppUpdater.isTrustedGithubUrl("https://objects.githubusercontent.com/github-production-release-asset/123"));
+        assertFalse(AppUpdater.isTrustedGithubUrl("http://github.com/ryotakx/king-of-kge"));
+        assertFalse(AppUpdater.isTrustedGithubUrl("https://evil.com/app.apk"));
+        assertFalse(AppUpdater.isTrustedGithubUrl("https://notgithub.com/app.apk"));
+        assertFalse(AppUpdater.isTrustedGithubUrl("https://github.com.evil.com/app.apk"));
+        assertFalse(AppUpdater.isTrustedGithubUrl(null));
+    }
 }

@@ -32,7 +32,7 @@ public final class JapaneseDetector {
         int kanaCount = 0;
         int hangulCount = 0;
         int letterCount = 0;
-        String normalized = rawText.replace("\uFEFF", "");
+        String normalized = PeerLyrics.lyricsText(rawText);
         for (String line : normalized.split("\\r?\\n")) {
             String stripped = TIMESTAMP.matcher(line.trim()).replaceAll("").trim();
             if (stripped.isEmpty() || stripped.startsWith("{")) continue;

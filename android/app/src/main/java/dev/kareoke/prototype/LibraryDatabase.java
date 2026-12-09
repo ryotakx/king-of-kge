@@ -11,7 +11,6 @@ import androidx.sqlite.db.SupportSQLiteDatabase;
         entities = {
                 TrackEntity.class,
                 LyricsEntity.class,
-                PracticeRegionEntity.class,
                 PracticeStateEntity.class,
                 SyncLinkEntity.class,
                 TrackDefaultsEntity.class,
@@ -19,7 +18,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase;
                 TrackPracticeEntity.class,
                 SongAttachmentEntity.class
         },
-        version = 8,
+        version = 9,
         exportSchema = true
 )
 public abstract class LibraryDatabase extends RoomDatabase {
@@ -42,6 +41,7 @@ public abstract class LibraryDatabase extends RoomDatabase {
                             .addMigrations(MIGRATION_5_6)
                             .addMigrations(MIGRATION_6_7)
                             .addMigrations(MIGRATION_7_8)
+                            .addMigrations(MIGRATION_8_9)
                             .build();
                 }
             }
@@ -119,6 +119,39 @@ public abstract class LibraryDatabase extends RoomDatabase {
                     "name TEXT NOT NULL, format TEXT NOT NULL, bytes INTEGER NOT NULL, " +
                     "PRIMARY KEY(track_id, sha256), FOREIGN KEY(track_id) REFERENCES tracks(id) ON DELETE CASCADE)");
             db.execSQL("CREATE INDEX index_song_attachments_sha256 ON song_attachments(sha256)");
+        }
+    };
+
+    static final Migration MIGRATION_8_9 = new Migration(8, 9) {
+        @Override public void migrate(SupportSQLiteDatabase db) {
+            db.execSQL("DROP TABLE IF EXISTS practice_regions");
+            db.execSQL("CREATE TABLE IF NOT EXISTS practice_state_v9 (" +
+                    "id INTEGER NOT NULL PRIMARY KEY, " +
+                    "track_id TEXT NOT NULL, " +
+                    "position_frames INTEGER NOT NULL, " +
+                    "semitones REAL NOT NULL, " +
+                    "speed REAL NOT NULL, " +
+                    "loop_enabled INTEGER NOT NULL, " +
+                    "loop_start_frame INTEGER NOT NULL, " +
+                    "loop_end_frame INTEGER NOT NULL, " +
+                    "lead_frames INTEGER NOT NULL, " +
+                    "gap_ms INTEGER NOT NULL, " +
+                    "rounds INTEGER NOT NULL, " +
+                    "accompaniment_mix REAL NOT NULL, " +
+                    "vocal_solo INTEGER NOT NULL DEFAULT 0, " +
+                    "updated_at INTEGER NOT NULL, " +
+                    "FOREIGN KEY(track_id) REFERENCES tracks(id) ON UPDATE NO ACTION ON DELETE CASCADE)");
+            db.execSQL("INSERT INTO practice_state_v9 (" +
+                    "id, track_id, position_frames, semitones, speed, loop_enabled, " +
+                    "loop_start_frame, loop_end_frame, lead_frames, gap_ms, rounds, " +
+                    "accompaniment_mix, vocal_solo, updated_at) " +
+                    "SELECT id, track_id, position_frames, semitones, speed, loop_enabled, " +
+                    "loop_start_frame, loop_end_frame, lead_frames, gap_ms, rounds, " +
+                    "accompaniment_mix, 0, updated_at FROM practice_state");
+            db.execSQL("DROP TABLE practice_state");
+            db.execSQL("ALTER TABLE practice_state_v9 RENAME TO practice_state");
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_practice_state_track_id ON practice_state(track_id)");
+            db.execSQL("ALTER TABLE track_practice ADD COLUMN vocal_solo INTEGER NOT NULL DEFAULT 0");
         }
     };
 

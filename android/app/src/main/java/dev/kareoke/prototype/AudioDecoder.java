@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit;
  * a private PCM WAV cache so import validation and playback share one result.
  */
 final class AudioDecoder {
-    private static final long MAX_DECODED_BYTES = 512L * 1024 * 1024;
+    private static final long MAX_DECODED_BYTES = 1024L * 1024 * 1024;
 
     static final class Result {
         final File playableFile;
@@ -51,7 +51,7 @@ final class AudioDecoder {
                     metadata.channels, metadata.durationFrames);
         }
         if (!cacheDirectory.isDirectory() && !cacheDirectory.mkdirs())
-            throw new IOException("无法创建解码缓存目录");
+            throw new IOException(LocaleUtil.appStr(R.string.err_cache_dir_failed, "Unable to create decode cache directory"));
         File cache = cacheFile(cacheDirectory, contentId);
         if (cache.isFile()) {
             try {
@@ -62,8 +62,7 @@ final class AudioDecoder {
                 if (!cache.delete()) cache.deleteOnExit();
             }
         }
-        File partial = new File(cacheDirectory, contentId + ".decoded.wav.part");
-        if (partial.exists() && !partial.delete()) throw new IOException("无法清理旧解码缓存");
+        File partial = File.createTempFile(contentId + "-", ".decoded.wav.part", cacheDirectory);
         try {
             Decoded decoded = decodeToWav(source, partial);
             fsync(partial);
@@ -73,7 +72,7 @@ final class AudioDecoder {
             Metadata metadata = nativeMetadata(partial);
             if (metadata.sampleRate != decoded.sampleRate ||
                     metadata.channels != decoded.channels) {
-                throw new IOException("解码输出格式不一致");
+                throw new IOException(LocaleUtil.appStr(R.string.err_decode_mismatch, "Decoded audio format mismatch"));
             }
             move(partial, cache);
             return new Result(cache, format, metadata.sampleRate,
@@ -107,26 +106,26 @@ final class AudioDecoder {
                 ((header[1] & 0xf6) == 0xf0)) return "aac";
         if (count >= 2 && (header[0] & 0xff) == 0xff &&
                 ((header[1] & 0xe0) == 0xe0)) return "mp3";
-        throw new IOException("不支持的文件格式，仅支持 FLAC、MP3、AAC-LC/M4A 和 PCM WAV");
+        throw new IOException(LocaleUtil.appStr(R.string.err_unsupported_audio_format,
+                "Unsupported format (FLAC, MP3, AAC-LC/M4A, or PCM WAV only)"));
     }
 
     private static Decoded decodeToWav(File source, File destination)
             throws IOException {
         MediaExtractor extractor = new MediaExtractor();
         MediaCodec codec = null;
-        try {
+        try (SampleWriter writer = new SampleWriter(destination)) {
             extractor.setDataSource(source.getAbsolutePath());
             int audioTrack = selectAudioTrack(extractor);
             MediaFormat inputFormat = extractor.getTrackFormat(audioTrack);
             String mime = inputFormat.getString(MediaFormat.KEY_MIME);
             if (mime == null || !mime.startsWith("audio/"))
-                throw new IOException("文件中没有可解码的音频轨道");
+                throw new IOException(LocaleUtil.appStr(R.string.err_no_decodable_track, "No decodable audio track in file"));
             extractor.selectTrack(audioTrack);
             codec = MediaCodec.createDecoderByType(mime);
             codec.configure(inputFormat, null, null, 0);
             codec.start();
 
-            SampleWriter writer = new SampleWriter(destination);
             int sampleRate = inputFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)
                     ? inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE) : 0;
             int channels = inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)
@@ -140,7 +139,7 @@ final class AudioDecoder {
                     int inputIndex = codec.dequeueInputBuffer(10_000);
                     if (inputIndex >= 0) {
                         ByteBuffer buffer = codec.getInputBuffer(inputIndex);
-                        if (buffer == null) throw new IOException("解码器输入缓冲为空");
+                        if (buffer == null) throw new IOException(LocaleUtil.appStr(R.string.err_decoder_input_empty, "Decoder input buffer unavailable"));
                         int size = extractor.readSampleData(buffer, 0);
                         if (size < 0) {
                             codec.queueInputBuffer(inputIndex, 0, 0, 0,
@@ -178,11 +177,11 @@ final class AudioDecoder {
                     }
                 }
             }
-            throw new IOException("音频解码超时");
+            throw new IOException(LocaleUtil.appStr(R.string.err_decode_timeout, "Audio decode timed out"));
         } catch (IllegalArgumentException error) {
-            throw new IOException("音频编码或容器不受支持：" + safeMessage(error), error);
+            throw new IOException(LocaleUtil.appStr(R.string.err_codec_unsupported_fmt, "Unsupported audio codec: %s", safeMessage(error)), error);
         } catch (MediaCodec.CodecException error) {
-            throw new IOException("音频解码失败：" + safeMessage(error), error);
+            throw new IOException(LocaleUtil.appStr(R.string.err_decode_failed_fmt, "Audio decode failed: %s", safeMessage(error)), error);
         } finally {
             if (codec != null) {
                 try { codec.stop(); } catch (IllegalStateException ignored) { }
@@ -197,7 +196,7 @@ final class AudioDecoder {
             String mime = extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME);
             if (mime != null && mime.startsWith("audio/")) return index;
         }
-        throw new IOException("文件中没有音频轨道");
+        throw new IOException(LocaleUtil.appStr(R.string.err_no_audio_track, "No audio track in file"));
     }
 
     private static Metadata nativeMetadata(File file) {
@@ -207,7 +206,7 @@ final class AudioDecoder {
             int channels = NativeEngine.channels(handle);
             long frames = NativeEngine.totalFrames(handle);
             if (sampleRate <= 0 || channels < 1 || channels > 2 || frames <= 0)
-                throw new IllegalStateException("音频格式无效");
+                throw new IllegalStateException(LocaleUtil.appStr(R.string.err_audio_invalid_format, "Invalid audio format"));
             return new Metadata(sampleRate, channels, frames);
         } finally {
             NativeEngine.close(handle);
@@ -272,15 +271,18 @@ final class AudioDecoder {
         }
     }
 
-    private static final class MediaCodecInfoCompat {
+    static final class MediaCodecInfoCompat {
         static final int PCM_16BIT = 2;
-        static final int PCM_FLOAT = 4;
         static final int PCM_8BIT = 3;
+        static final int PCM_FLOAT = 4;
+        static final int PCM_24BIT_PACKED = 21;
+        static final int PCM_32BIT = 22;
     }
 
-    private static final class SampleWriter {
+    static final class SampleWriter implements java.io.Closeable {
         private final RandomAccessFile output;
         private boolean configured;
+        private boolean closed;
         private int sampleRate;
         private int channels;
         private long dataBytes;
@@ -296,8 +298,9 @@ final class AudioDecoder {
         }
 
         void configure(int newSampleRate, int newChannels) throws IOException {
-            if (configured || newSampleRate <= 0 || newChannels < 1 || newChannels > 2)
-                return;
+            if (newChannels > 2) throw new IOException(LocaleUtil.appStr(R.string.err_channels_unsupported, "Only mono or stereo audio is supported"));
+            if (newSampleRate <= 0 || newChannels < 1) return;
+            if (configured && dataBytes > 0) return;
             sampleRate = newSampleRate;
             channels = newChannels;
             configured = true;
@@ -324,22 +327,41 @@ final class AudioDecoder {
                     converted[index++] = (byte) (value >> 8);
                 }
                 writeBytes(converted);
-            } else {
+            } else if (encoding == MediaCodecInfoCompat.PCM_16BIT) {
                 byte[] bytes = new byte[input.remaining()];
                 input.get(bytes);
                 writeBytes(bytes);
+            } else if (encoding == MediaCodecInfoCompat.PCM_24BIT_PACKED) {
+                int samples = input.remaining() / 3;
+                byte[] converted = new byte[samples * 2];
+                for (int index = 0; index < samples; index++) {
+                    input.get(); // drop lowest 8 bits (24-bit LE packed)
+                    converted[index * 2] = input.get();
+                    converted[index * 2 + 1] = input.get();
+                }
+                writeBytes(converted);
+            } else if (encoding == MediaCodecInfoCompat.PCM_32BIT) {
+                int samples = input.remaining() / 4;
+                ByteBuffer converted = ByteBuffer.allocate(samples * 2)
+                        .order(ByteOrder.LITTLE_ENDIAN);
+                for (int index = 0; index < samples; index++) {
+                    converted.putShort((short) (input.getInt() >> 16));
+                }
+                writeBytes(converted.array());
+            } else {
+                throw new IOException(LocaleUtil.appStr(R.string.err_pcm_unsupported_fmt, "Unsupported PCM sample format: %d", encoding));
             }
         }
 
         private void writeBytes(byte[] bytes) throws IOException {
             if (dataBytes + bytes.length > MAX_DECODED_BYTES)
-                throw new IOException("解码后的音频超过内部缓存上限");
+                throw new IOException(LocaleUtil.appStr(R.string.err_decoded_exceeds_limit, "Decoded audio exceeds cache size limit"));
             output.write(bytes);
             dataBytes += bytes.length;
         }
 
         void finish() throws IOException {
-            if (!configured) throw new IOException("解码器没有输出音频格式");
+            if (!configured) throw new IOException(LocaleUtil.appStr(R.string.err_decoder_no_output, "Decoder produced no audio output"));
             long fileSize = 44 + dataBytes;
             output.seek(0);
             output.write("RIFF".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
@@ -356,7 +378,14 @@ final class AudioDecoder {
             output.write("data".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             writeLe32(output, dataBytes);
             output.getFD().sync();
-            output.close();
+            close();
+        }
+
+        @Override public void close() throws IOException {
+            if (!closed) {
+                closed = true;
+                output.close();
+            }
         }
 
         private static void writeLe16(RandomAccessFile output, int value)

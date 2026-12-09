@@ -1,6 +1,8 @@
+import AVFoundation
 import CommonCrypto
 import CryptoKit
 import Foundation
+import KareokeCore
 import Network
 import Security
 import XCTest
@@ -81,7 +83,7 @@ final class KareokeiOSTests: XCTestCase {
         }
         let backing = dir.appendingPathComponent("sine.instrumental.flac")
         var errBuf = [CChar](repeating: 0, count: 512)
-        let ok = kAudioGenerateAccompaniment(model.path, wav.path, backing.path, nil, nil, &errBuf, UInt32(errBuf.count))
+        let ok = kAudioGenerateAccompaniment(nil, model.path, wav.path, backing.path, nil, nil, &errBuf, UInt32(errBuf.count))
         XCTAssertTrue(ok, "HT Demucs generation failed: \(String(cString: errBuf))")
         XCTAssertTrue(kAudioValidateCompanion(backing.path, info))
     }
@@ -201,7 +203,7 @@ final class KareokeiOSTests: XCTestCase {
 
         var request = URLRequest(url: URL(string: baseURL + "/upload")!)
         request.httpMethod = "POST"
-        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.setValue("multipart/form-data; boundary=\"\(boundary)\"; charset=utf-8", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
 
         let (uploadData, uploadResp) = try await URLSession.shared.data(for: request)
@@ -209,15 +211,94 @@ final class KareokeiOSTests: XCTestCase {
         let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: uploadData) as? [String: Any])
         XCTAssertEqual(json["added"] as? Int, 1)
 
+        // POST /upload with .ncm file staged as .part by BrowserTransferServer
+        let ncmWav = dir.appendingPathComponent("ncm-src.wav")
+        _ = try writeStereoSineWAV(at: ncmWav, seconds: 0.6, freq: 520.0)
+        let ncmData = try makeSyntheticNCM(wrapping: try Data(contentsOf: ncmWav))
+        var ncmBody = Data()
+        ncmBody.append(Data("--\(boundary)\r\n".utf8))
+        ncmBody.append(Data("Content-Disposition: form-data; name=\"files\"; filename=\"NCM Artist - NCM Song.ncm\"\r\n".utf8))
+        ncmBody.append(Data("Content-Type: application/octet-stream\r\n\r\n".utf8))
+        ncmBody.append(ncmData)
+        ncmBody.append(Data("\r\n--\(boundary)--\r\n".utf8))
+
+        var ncmRequest = URLRequest(url: URL(string: baseURL + "/upload")!)
+        ncmRequest.httpMethod = "POST"
+        ncmRequest.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        ncmRequest.httpBody = ncmBody
+
+        let (ncmRespData, ncmResp) = try await URLSession.shared.data(for: ncmRequest)
+        XCTAssertEqual((ncmResp as? HTTPURLResponse)?.statusCode, 200)
+        let ncmJson = try XCTUnwrap(try JSONSerialization.jsonObject(with: ncmRespData) as? [String: Any])
+        XCTAssertEqual(ncmJson["added"] as? Int, 1)
+
+        // Reject cross-origin requests with 403
+        var csrfRequest = URLRequest(url: URL(string: baseURL + "/library-models")!)
+        csrfRequest.setValue("https://evil.com", forHTTPHeaderField: "Origin")
+        let (_, csrfResp) = try await URLSession.shared.data(for: csrfRequest)
+        XCTAssertEqual((csrfResp as? HTTPURLResponse)?.statusCode, 403)
+
         let songs = await library.list()
-        XCTAssertEqual(songs.count, 1)
-        XCTAssertEqual(songs[0].title, "Song")
-        XCTAssertEqual(songs[0].artist, "Artist")
-        XCTAssertNotNil(songs[0].lyrics)
+        XCTAssertEqual(songs.count, 2)
+        let wavSong = try XCTUnwrap(songs.first { $0.title == "Song" })
+        XCTAssertEqual(wavSong.artist, "Artist")
+        XCTAssertNotNil(wavSong.lyrics)
+        XCTAssertTrue(songs.contains { $0.title == "NCM Song" && $0.artist == "NCM Artist" })
 
         let storage = await library.storage()
-        XCTAssertEqual(storage.trackCount, 1)
+        XCTAssertEqual(storage.trackCount, 2)
         XCTAssertGreaterThan(storage.original, 0)
+    }
+
+    private func makeSyntheticNCM(wrapping rawAudio: Data) throws -> Data {
+        let rc4Key = Data("0123456789abcdef".utf8)
+        let prefixedKey = Data("neteasecloudmusic".utf8) + rc4Key
+        var encryptedKey = [UInt8](repeating: 0, count: prefixedKey.count + 16)
+        var encLen = 0
+        let core = Data("hzHRAmso5kInbaxW".utf8)
+        let status = core.withUnsafeBytes { keyPtr in
+            prefixedKey.withUnsafeBytes { inPtr in
+                CCCrypt(
+                    CCOperation(kCCEncrypt),
+                    CCAlgorithm(kCCAlgorithmAES),
+                    CCOptions(kCCOptionECBMode | kCCOptionPKCS7Padding),
+                    keyPtr.baseAddress,
+                    core.count,
+                    nil,
+                    inPtr.baseAddress,
+                    prefixedKey.count,
+                    &encryptedKey,
+                    encryptedKey.count,
+                    &encLen
+                )
+            }
+        }
+        XCTAssertEqual(status, CCCryptorStatus(kCCSuccess))
+        let obfuscatedKey = Data(encryptedKey.prefix(encLen).map { $0 ^ 0x64 })
+
+        var state = Array(0..<256)
+        var j = 0
+        for i in 0..<256 {
+            j = (j + state[i] + Int(rc4Key[i % rc4Key.count])) & 255
+            state.swapAt(i, j)
+        }
+        let mask = (0..<256).map { i -> UInt8 in
+            let a = (i + 1) & 255
+            let b = (a + state[a]) & 255
+            return UInt8(state[(state[a] + state[b]) & 255])
+        }
+        var masked = rawAudio
+        for i in masked.indices { masked[i] ^= mask[i & 255] }
+
+        var ncm = Data("CTENFDAM\0\0".utf8)
+        ncm.append(le32(UInt32(obfuscatedKey.count)))
+        ncm.append(obfuscatedKey)
+        ncm.append(le32(0))
+        ncm.append(Data(repeating: 0, count: 5))
+        ncm.append(le32(0))
+        ncm.append(le32(0))
+        ncm.append(masked)
+        return ncm
     }
 
     func testPairingAddressParsingAndPinnedTLS() throws {
@@ -246,6 +327,22 @@ final class KareokeiOSTests: XCTestCase {
         ]
         let badQR = "K2." + (try JSONSerialization.data(withJSONObject: badPayload)).pairingBase64
         XCTAssertThrowsError(try PairingAddress.parse(badQR))
+        let publicPayload: [String: Any] = [
+            "h": ["8.8.8.8"],
+            "p": 54321,
+            "f": fingerprint.pairingBase64,
+            "t": ticket.pairingBase64
+        ]
+        let publicQR = "K2." + (try JSONSerialization.data(withJSONObject: publicPayload)).pairingBase64
+        XCTAssertThrowsError(try PairingAddress.parse(publicQR))
+        let linkLocalPayload: [String: Any] = [
+            "h": ["169.254.1.1"],
+            "p": 54321,
+            "f": fingerprint.pairingBase64,
+            "t": ticket.pairingBase64
+        ]
+        let linkLocalQR = "K2." + (try JSONSerialization.data(withJSONObject: linkLocalPayload)).pairingBase64
+        XCTAssertThrowsError(try PairingAddress.parse(linkLocalQR))
     }
 
     func testDevicePairingPinnedTLSHandshakeAndPoll() async throws {
@@ -501,13 +598,18 @@ final class KareokeiOSTests: XCTestCase {
 
         let payload: [String: Any] = [
             "tag_name": "v1.4.0",
-            "html_url": "https://github.com/ryotakx/king-of-kge/releases/tag/v1.4.0",
+            "html_url": "https://evil.com/fake-release",
             "body": "Release notes here",
             "assets": [
                 [
                     "name": "KingOfKge-1.4.0-ios-unsigned.ipa",
                     "size": 123456,
                     "browser_download_url": "https://github.com/ryotakx/king-of-kge/releases/download/v1.4.0/KingOfKge-1.4.0-ios-unsigned.ipa"
+                ],
+                [
+                    "name": "evil.ipa",
+                    "size": 999,
+                    "browser_download_url": "https://evil.com/evil.ipa"
                 ],
                 [
                     "name": "SHA256SUMS.txt",
@@ -519,6 +621,7 @@ final class KareokeiOSTests: XCTestCase {
         let data = try JSONSerialization.data(withJSONObject: payload)
         let info = try AppUpdater.parseReleasePayload(data)
         XCTAssertEqual(info.version, "1.4.0")
+        XCTAssertEqual(info.htmlURL, AppUpdater.fallbackReleasePage)
         XCTAssertEqual(info.assetName, "KingOfKge-1.4.0-ios-unsigned.ipa")
         XCTAssertEqual(info.assetSize, 123456)
         XCTAssertNotNil(info.sha256URL)
@@ -631,5 +734,142 @@ final class KareokeiOSTests: XCTestCase {
 
         // Invalid peer romaji bytes rejected
         XCTAssertThrowsError(try RomajiStore.saveValidatedPeerData(Data("{\"version\":2}".utf8), for: songID, in: romajiDir))
+
+        // Delete lyrics clears lyrics + romaji while keeping audio intact
+        try await library.deleteLyrics(songID)
+        let afterDelete = await library.song(songID)
+        XCTAssertNil(afterDelete?.lyrics)
+        XCTAssertFalse(RomajiStore.exists(for: songID, in: romajiDir))
+        let prepared = try await library.prepare(songID)
+        XCTAssertEqual(prepared.song.id, songID)
+    }
+
+    private func writeStereoPCMFLAC(at url: URL, sampleRate: Int = 44_100, frames: Int, sampleAt: (Int) -> Float) throws {
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(sampleRate), channels: 2, interleaved: true))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+        buffer.frameLength = AVAudioFrameCount(frames)
+        let data = try XCTUnwrap(buffer.int16ChannelData?[0])
+        for i in 0..<frames {
+            let clamped = max(-1.0, min(1.0, Double(sampleAt(i))))
+            let s = Int16((clamped * 32767.0).rounded())
+            data[i * 2] = s
+            data[i * 2 + 1] = s
+        }
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatFLAC,
+            AVSampleRateKey: Double(sampleRate),
+            AVNumberOfChannelsKey: 2,
+            AVEncoderBitDepthHintKey: 16
+        ]
+        let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatInt16, interleaved: true)
+        try file.write(from: buffer)
+    }
+
+    private func goertzelAmplitude(_ samples: ArraySlice<Float>, sampleRate: Double, freq: Double) -> Double {
+        let n = Double(samples.count)
+        let omega = 2.0 * Double.pi * freq / sampleRate
+        let coeff = 2.0 * cos(omega)
+        var s0 = 0.0
+        var s1 = 0.0
+        var s2 = 0.0
+        for x in samples {
+            s0 = Double(x) + coeff * s1 - s2
+            s2 = s1
+            s1 = s0
+        }
+        let magSq = s1 * s1 + s2 * s2 - s1 * s2 * coeff
+        return (2.0 * sqrt(max(0.0, magSq))) / max(1.0, n)
+    }
+
+    func testVocalSoloAdaptiveCancellationAndLivePitchSpeed() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let sampleRate = 44_100
+        let totalFrames = sampleRate // 1.0s
+        let vocalFreq = 880.0
+        let backingFreq = 220.0
+        let vocalAmp = 0.35
+        let backingAmp = 0.45
+
+        let origURL = dir.appendingPathComponent("mix.wav")
+        do {
+            let dataBytes = totalFrames * 4
+            var pcm = Data(capacity: 44 + dataBytes)
+            pcm.append(contentsOf: "RIFF".utf8)
+            pcm.append(le32(UInt32(36 + dataBytes)))
+            pcm.append(contentsOf: "WAVE".utf8)
+            pcm.append(contentsOf: "fmt ".utf8)
+            pcm.append(le32(16))
+            pcm.append(le16(1))
+            pcm.append(le16(2))
+            pcm.append(le32(UInt32(sampleRate)))
+            pcm.append(le32(UInt32(sampleRate * 4)))
+            pcm.append(le16(4))
+            pcm.append(le16(16))
+            pcm.append(contentsOf: "data".utf8)
+            pcm.append(le32(UInt32(dataBytes)))
+            for i in 0..<totalFrames {
+                let t = Double(i) / Double(sampleRate)
+                let val = vocalAmp * sin(2.0 * Double.pi * vocalFreq * t) +
+                          backingAmp * sin(2.0 * Double.pi * backingFreq * t)
+                let s = Int16(max(-32767.0, min(32767.0, val * 32767.0)))
+                pcm.append(le16(UInt16(bitPattern: s)))
+                pcm.append(le16(UInt16(bitPattern: s)))
+            }
+            try pcm.write(to: origURL)
+        }
+
+        for (label, scale) in [("unity", 1.0), ("attenuated_068", 0.68)] {
+            let backingURL = dir.appendingPathComponent("backing_\(label).flac")
+            try writeStereoPCMFLAC(at: backingURL, sampleRate: sampleRate, frames: totalFrames) { i in
+                let t = Double(i) / Double(sampleRate)
+                return Float(scale * backingAmp * sin(2.0 * Double.pi * backingFreq * t))
+            }
+
+            var info = KAudioInfo()
+            guard let engine = kAudioOpen(origURL.path, &info) else {
+                XCTFail("Failed to open composite WAV")
+                return
+            }
+            defer { kAudioClose(engine) }
+            XCTAssertTrue(kAudioAttach(engine, backingURL.path))
+            XCTAssertTrue(kAudioConfigure(engine, 0, UInt64(totalFrames), 0.0, 1.0))
+            kAudioSetVocalSolo(engine, true)
+
+            var out = [Float]()
+            out.reserveCapacity(totalFrames * 2)
+            var block = [Float](repeating: 0, count: 1024)
+            while true {
+                let n = kAudioRender(engine, &block)
+                if n <= 0 { break }
+                out.append(contentsOf: block.prefix(Int(n) * 2))
+            }
+            XCTAssertGreaterThanOrEqual(out.count, 30_000 * 2)
+            // Extract left channel after estimator & fade settle (~0.25s..0.75s)
+            var left = [Float]()
+            for idx in stride(from: 11_025 * 2, to: 33_075 * 2, by: 2) {
+                left.append(out[idx])
+            }
+            let residualBacking = goertzelAmplitude(left[...], sampleRate: Double(sampleRate), freq: backingFreq)
+            let keptVocal = goertzelAmplitude(left[...], sampleRate: Double(sampleRate), freq: vocalFreq)
+            XCTAssertLessThan(residualBacking, 0.05, "\(label) backing energy should be suppressed, got \(residualBacking)")
+            XCTAssertGreaterThan(keptVocal, 0.22, "\(label) vocal energy should remain, got \(keptVocal)")
+        }
+
+        // Verify live pitch & speed switching mid-stream + parameter bounds check
+        var info = KAudioInfo()
+        guard let engine = kAudioOpen(origURL.path, &info) else {
+            XCTFail("Failed to reopen WAV")
+            return
+        }
+        defer { kAudioClose(engine) }
+        XCTAssertTrue(kAudioConfigure(engine, 0, UInt64(totalFrames), 0.0, 1.0))
+        var block = [Float](repeating: 0, count: 1024)
+        XCTAssertGreaterThan(kAudioRender(engine, &block), 0)
+        XCTAssertTrue(kAudioSetPitchAndSpeed(engine, 2.0, 0.85))
+        XCTAssertFalse(kAudioSetPitchAndSpeed(engine, 9.0, 1.0))
+        XCTAssertFalse(kAudioSetPitchAndSpeed(engine, 0.0, 2.0))
+        XCTAssertGreaterThan(kAudioRender(engine, &block), 0)
     }
 }

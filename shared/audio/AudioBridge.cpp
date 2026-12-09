@@ -1,10 +1,17 @@
 #include "AudioBridge.h"
 #define DR_FLAC_IMPLEMENTATION
 #include "engine.hpp"
-#include <atomic>
-#include <dlfcn.h>
-#include <onnxruntime_c_api.h>
 #include "vocal_separation.h"
+#include <TargetConditionals.h>
+#include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <onnxruntime_c_api.h>
+#include <string>
+#include <thread>
+#if !TARGET_OS_IPHONE
+#include <dlfcn.h>
+#endif
 
 struct KAudioEngine {
     explicit KAudioEngine(const char* path) : engine(path) {}
@@ -55,6 +62,17 @@ bool kAudioAttach(KAudioEngine* audio, const char* path) {
 
 void kAudioSetMix(KAudioEngine* audio, float mix) {
     audio->engine.setAccompanimentMix(mix);
+}
+
+void kAudioSetVocalSolo(KAudioEngine* audio, bool enabled) {
+    audio->engine.setVocalSolo(enabled);
+}
+
+bool kAudioSetPitchAndSpeed(KAudioEngine* audio, double pitch, double speed) {
+    try {
+        audio->engine.setPitchAndSpeed(pitch, speed);
+        return true;
+    } catch (...) { return false; }
 }
 
 bool kAudioConfigure(KAudioEngine* audio, uint64_t start, uint64_t end,
@@ -135,6 +153,29 @@ void kAudioRingConsume(KAudioRing* ring, AudioBufferList* output, uint32_t frame
 }
 
 namespace {
+const OrtApi* resolveOrtApi(const char* runtime) {
+#if TARGET_OS_IPHONE
+    (void)runtime;
+    const OrtApiBase* apiBase = OrtGetApiBase();
+    return apiBase ? apiBase->GetApi(ORT_API_VERSION) : nullptr;
+#else
+    if (!runtime || !runtime[0]) return nullptr;
+    static std::mutex mutex;
+    static std::string cachedPath;
+    static const OrtApi* cachedApi = nullptr;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (cachedApi && cachedPath == runtime) return cachedApi;
+    void* handle = dlopen(runtime, RTLD_NOW | RTLD_LOCAL);
+    if (!handle) throw std::runtime_error("ONNX Runtime could not be loaded");
+    auto apiBase = reinterpret_cast<const OrtApiBase* (*)()>(dlsym(handle, "OrtGetApiBase"));
+    const OrtApi* api = apiBase ? apiBase()->GetApi(ORT_API_VERSION) : nullptr;
+    if (!api) return nullptr;
+    cachedPath = runtime;
+    cachedApi = api;
+    return api;
+#endif
+}
+
 struct Inference {
     explicit Inference(const OrtApi& api) : api(api) {}
     ~Inference() {
@@ -216,10 +257,7 @@ bool kAudioGenerateAccompaniment(const char* runtime, const char* model, const c
                                  const char* destination, KDemucsProgress progress, void* context,
                                  char* error, uint32_t errorCapacity) {
     try {
-        std::unique_ptr<void, decltype(&dlclose)> library(dlopen(runtime, RTLD_NOW | RTLD_LOCAL), dlclose);
-        if (!library) throw std::runtime_error("ONNX Runtime could not be loaded");
-        auto apiBase = reinterpret_cast<const OrtApiBase* (*)()>(dlsym(library.get(), "OrtGetApiBase"));
-        const OrtApi* api = apiBase ? apiBase()->GetApi(ORT_API_VERSION) : nullptr;
+        const OrtApi* api = resolveOrtApi(runtime);
         if (!api) throw std::runtime_error("ONNX Runtime API version mismatch");
 
         Engine source(original);
@@ -236,8 +274,10 @@ bool kAudioGenerateAccompaniment(const char* runtime, const char* model, const c
         Inference inference(*api);
         inference.check(api->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "KareokeDemucs", &inference.env));
         inference.check(api->CreateSessionOptions(&inference.options));
-        inference.check(api->SetIntraOpNumThreads(inference.options, 2));
+        int intraThreads = std::clamp(static_cast<int>(std::thread::hardware_concurrency() / 2), 2, 4);
+        inference.check(api->SetIntraOpNumThreads(inference.options, intraThreads));
         inference.check(api->SetInterOpNumThreads(inference.options, 1));
+        inference.check(api->SetSessionGraphOptimizationLevel(inference.options, ORT_ENABLE_ALL));
         inference.check(api->DisableCpuMemArena(inference.options));
         inference.check(api->DisableMemPattern(inference.options));
         inference.check(api->CreateSession(inference.env, model, inference.options, &inference.session));

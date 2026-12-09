@@ -19,7 +19,7 @@ public final class WaveformBarsView extends View {
 
     private final Runnable frameTicker = new Runnable() {
         @Override public void run() {
-            if (playing && isAttachedToWindow() && UiUtil.animationsEnabled()) {
+            if (playing && isAttachedToWindow() && isShown() && UiUtil.animationsEnabled()) {
                 invalidate();
                 postOnAnimationDelayed(this, 40L);
             }
@@ -40,15 +40,23 @@ public final class WaveformBarsView extends View {
         if (this.playing == playing) return;
         this.playing = playing;
         removeCallbacks(frameTicker);
-        if (playing && isAttachedToWindow() && UiUtil.animationsEnabled()) {
+        if (playing && isAttachedToWindow() && isShown() && UiUtil.animationsEnabled()) {
             postOnAnimation(frameTicker);
         }
         invalidate();
     }
 
+    @Override protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        removeCallbacks(frameTicker);
+        if (playing && isAttachedToWindow() && isShown() && UiUtil.animationsEnabled()) {
+            postOnAnimation(frameTicker);
+        }
+    }
+
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (playing && UiUtil.animationsEnabled()) {
+        if (playing && isShown() && UiUtil.animationsEnabled()) {
             removeCallbacks(frameTicker);
             postOnAnimation(frameTicker);
         }

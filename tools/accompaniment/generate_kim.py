@@ -45,6 +45,22 @@ def flac_audio_hash(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def read_audio(source_path, scratch_dir):
+    try:
+        return sf.read(source_path, dtype='float32', always_2d=True)
+    except Exception:
+        ffmpeg_bin = shutil.which('ffmpeg')
+        if not ffmpeg_bin:
+            raise
+        wav_path = scratch_dir / 'decoded.wav'
+        subprocess.run(
+            [ffmpeg_bin, '-y', '-v', 'error', '-i', str(source_path), '-f', 'wav', '-acodec', 'pcm_f32le', str(wav_path)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        return sf.read(wav_path, dtype='float32', always_2d=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description='生成可与原曲一起导入手机的伴奏文件')
     parser.add_argument('sources', nargs='+', type=Path, help='歌曲文件或文件夹')
@@ -55,7 +71,7 @@ def main():
     parser.add_argument('--library-url', help='手机导入页地址；跳过手机已有 Kim 伴奏的歌曲')
     parser.add_argument('--upload', action='store_true', help='每首生成后立即上传到手机')
     parser.add_argument('--accompaniment-only', action='store_true', help='只保存伴奏，不复制原曲和歌词')
-    parser.add_argument('--device', choices=('cpu', 'mps'), default='cpu', help='推理设备（默认 CPU）')
+    parser.add_argument('--device', choices=('cpu', 'mps', 'cuda'), default='cpu', help='推理设备（默认 CPU）')
     parser.add_argument('--threads', type=int, default=6, choices=range(1, 9), help='每个任务的 CPU 线程数（1～8）')
     args = parser.parse_args()
     if args.upload and not args.library_url:
@@ -64,6 +80,8 @@ def main():
         parser.error('--upload 需要原曲，不能与 --accompaniment-only 同时使用')
     if args.device == 'mps' and not torch.backends.mps.is_available():
         parser.error('此电脑无法使用 MPS')
+    if args.device == 'cuda' and not torch.cuda.is_available():
+        parser.error('此电脑无法使用 CUDA')
     files = []
     for source in args.sources:
         files.extend(sorted(source.iterdir()) if source.is_dir() else [source])
@@ -134,7 +152,7 @@ def main():
                     model = get_model_from_config('mel_band_roformer', config)
                     model.load_state_dict(torch.load(checkpoint, map_location='cpu'))
                     model.eval().to(args.device)
-                audio, rate = sf.read(decoded, dtype='float32', always_2d=True)
+                audio, rate = read_audio(decoded, temporary / 'decoded')
                 if audio.shape[1] not in (1, 2):
                     raise RuntimeError('只支持单声道或双声道')
                 factor = math.gcd(rate, 44100)

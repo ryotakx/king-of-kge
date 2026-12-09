@@ -154,23 +154,26 @@ public final class DevicePairing extends Service {
             try {
                 address = Address.read(code);
             } catch (Exception invalid) {
-                if (session == null) stopSelf(startId);
+                if (session == null) {
+                    ensureForeground(Phase.CONNECTING);
+                    stopForeground(STOP_FOREGROUND_REMOVE);
+                    stopSelf(startId);
+                }
                 return START_NOT_STICKY;
             }
         } else if (pin != null && pin.length() == 6 && pin.chars().allMatch(Character::isDigit)) {
             validPin = pin;
         } else {
-            if (session == null) stopSelf(startId);
+            if (session == null) {
+                ensureForeground(Phase.CONNECTING);
+                stopForeground(STOP_FOREGROUND_REMOVE);
+                stopSelf(startId);
+            }
             return START_NOT_STICKY;
         }
-        NotificationManager manager = getSystemService(NotificationManager.class);
-        Context lctx = LocaleUtil.localized(this);
-        manager.createNotificationChannel(new NotificationChannel(
-                CHANNEL, lctx.getString(R.string.device_pairing_title), NotificationManager.IMPORTANCE_LOW));
-        Notification notification = notification(Phase.CONNECTING);
-        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
-        else startForeground(NOTIFICATION, notification);
+        ensureForeground(Phase.CONNECTING);
         active = this;
+        Context lctx = LocaleUtil.localized(this);
         if (session != null) session.close();
         session = new Session(address, validPin);
         setState(new State(Phase.CONNECTING, false,
@@ -180,12 +183,23 @@ public final class DevicePairing extends Service {
     }
 
     @Override public void onDestroy() {
+        Context lctx = LocaleUtil.localized(this);
         if (session != null) session.close();
         if (active == this) {
             active = null;
             if (state.phase() != Phase.IDLE) setState(new State(Phase.IDLE, false, ""));
         }
         super.onDestroy();
+    }
+
+    private void ensureForeground(Phase phase) {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        Context lctx = LocaleUtil.localized(this);
+        manager.createNotificationChannel(new NotificationChannel(
+                CHANNEL, lctx.getString(R.string.device_pairing_title), NotificationManager.IMPORTANCE_LOW));
+        Notification notification = notification(phase);
+        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+        else startForeground(NOTIFICATION, notification);
     }
 
     private Notification notification(Phase phase) {
@@ -258,17 +272,26 @@ public final class DevicePairing extends Service {
             return new Address(addresses, port, fp, pin, fingerprintB64, true);
         }
 
+        static boolean isPrivateLanIpv4(String host) {
+            if (host == null || !host.matches("([0-9]{1,3}\\.){3}[0-9]{1,3}")) return false;
+            String[] parts = host.split("\\.");
+            int a = Integer.parseInt(parts[0]);
+            int b = Integer.parseInt(parts[1]);
+            int c = Integer.parseInt(parts[2]);
+            int d = Integer.parseInt(parts[3]);
+            if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+            if (a == 10) return true;
+            if (a == 172 && b >= 16 && b <= 31) return true;
+            return a == 192 && b == 168;
+        }
+
         private static List<String> validateHostsAndPort(List<String> rawHosts, int port, byte[] fp) throws JSONException {
             if (rawHosts.isEmpty() || rawHosts.size() > 6 || port < 1 || port > 65535 || fp == null || fp.length != 32) {
                 throw new JSONException("Invalid QR fields");
             }
             List<String> addresses = new ArrayList<>();
             for (String host : rawHosts) {
-                if (!host.matches("([0-9]{1,3}\\.){3}[0-9]{1,3}")) throw new JSONException("Invalid IP");
-                for (String part : host.split("\\.")) {
-                    if (Integer.parseInt(part) > 255) throw new JSONException("Invalid IP");
-                }
-                if (host.startsWith("0.") || host.startsWith("127.") || "255.255.255.255".equals(host)) {
+                if (!isPrivateLanIpv4(host)) {
                     throw new JSONException("Invalid LAN address");
                 }
                 addresses.add(host);
@@ -428,7 +451,7 @@ public final class DevicePairing extends Service {
                             if (resume != null) break;
                         }
                     }
-                    if (anyRejected) {
+                    if (anyRejected && resume == null) {
                         int errRes = (resume == null && pin != null)
                                 ? R.string.device_pairing_pin_wrong
                                 : R.string.device_pairing_ended_rescan;

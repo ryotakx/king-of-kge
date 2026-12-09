@@ -37,22 +37,6 @@ Java_dev_kareoke_prototype_NativeVocalSeparation_open(JNIEnv* env, jclass, jstri
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_dev_kareoke_prototype_NativeVocalSeparation_prepare(
-        JNIEnv* env, jclass, jlong handle, jobject input) {
-    auto* tensor = static_cast<float*>(env->GetDirectBufferAddress(input));
-    if (!tensor || env->GetDirectBufferCapacity(input) < VocalSeparation::TensorSamples * sizeof(float)) {
-        error(env, "Invalid separation input buffer");
-        return false;
-    }
-    try {
-        return reinterpret_cast<SeparationEngine*>(handle)->separation.prepare(tensor);
-    } catch (const std::exception& ex) {
-        error(env, ex.what());
-        return false;
-    }
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
 Java_dev_kareoke_prototype_NativeVocalSeparation_prepareDemucs(
         JNIEnv* env, jclass, jlong handle, jobject input) {
     auto* tensor = static_cast<float*>(env->GetDirectBufferAddress(input));
@@ -82,26 +66,6 @@ Java_dev_kareoke_prototype_NativeVocalSeparation_renderDemucs(
     }
     try {
         return engine->separation.renderDemucs(tensor, samples);
-    } catch (const std::exception& ex) {
-        error(env, ex.what());
-        return 0;
-    }
-}
-
-extern "C" JNIEXPORT jint JNICALL
-Java_dev_kareoke_prototype_NativeVocalSeparation_render(
-        JNIEnv* env, jclass, jlong handle, jobject output, jobject pcm) {
-    auto* engine = reinterpret_cast<SeparationEngine*>(handle);
-    auto* tensor = static_cast<float*>(env->GetDirectBufferAddress(output));
-    auto* samples = static_cast<int16_t*>(env->GetDirectBufferAddress(pcm));
-    const jlong bytes = engine->separation.maxOutputFrames() * engine->source.sourceChannels * 2;
-    if (!tensor || !samples || env->GetDirectBufferCapacity(pcm) < bytes ||
-            env->GetDirectBufferCapacity(output) < VocalSeparation::TensorSamples * sizeof(float)) {
-        error(env, "Invalid separation output buffers");
-        return 0;
-    }
-    try {
-        return engine->separation.render(tensor, samples);
     } catch (const std::exception& ex) {
         error(env, ex.what());
         return 0;
@@ -169,6 +133,22 @@ extern "C" JNIEXPORT void JNICALL
 Java_dev_kareoke_prototype_NativeEngine_setAccompanimentMix(
         JNIEnv*, jclass, jlong handle, jfloat mix) {
     reinterpret_cast<Engine*>(handle)->setAccompanimentMix(mix);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_kareoke_prototype_NativeEngine_setVocalSolo(
+        JNIEnv*, jclass, jlong handle, jboolean enabled) {
+    reinterpret_cast<Engine*>(handle)->setVocalSolo(enabled == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_kareoke_prototype_NativeEngine_setPitchAndSpeed(
+        JNIEnv* env, jclass, jlong handle, jdouble pitch, jdouble speed) {
+    try {
+        reinterpret_cast<Engine*>(handle)->setPitchAndSpeed(pitch, speed);
+    } catch (const std::exception& ex) {
+        error(env, ex.what());
+    }
 }
 
 extern "C" JNIEXPORT void JNICALL

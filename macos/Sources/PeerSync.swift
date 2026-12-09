@@ -1,154 +1,6 @@
 import CryptoKit
 import Foundation
-
-enum PeerAssetKind: String, CaseIterable, Sendable {
-    case audio, lyrics, accompaniment, romaji
-
-    static let trackAssets: [Self] = [.audio, .lyrics, .accompaniment]
-
-    static func syncAssets(includeRomaji: Bool) -> [Self] {
-        includeRomaji ? [.audio, .lyrics, .accompaniment, .romaji] : trackAssets
-    }
-
-    var limit: UInt64 {
-        switch self {
-        case .audio: 100 * 1024 * 1024
-        case .lyrics: 2 * 1024 * 1024
-        case .accompaniment: 300 * 1024 * 1024
-        case .romaji: UInt64(RomajiStore.maxBytes)
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .audio: LBG("peersync.kind.audio")
-        case .lyrics: LBG("peersync.kind.lyrics")
-        case .accompaniment: LBG("peersync.kind.accompaniment")
-        case .romaji: LBG("peersync.kind.romaji")
-        }
-    }
-}
-
-struct PeerTransferProgress: Equatable, Sendable {
-    let sending: Bool
-    let songTitle: String
-    let kindTitle: String
-    let songIndex: Int
-    let songTotal: Int
-    let byteDone: UInt64
-    let byteTotal: UInt64
-}
-
-struct PeerAsset: Codable, Equatable, Sendable {
-    let sha: String
-    let bytes: UInt64
-    var offset: Int64?
-    var format: String?
-    var source: String?
-
-    func validate(_ kind: PeerAssetKind) -> Bool {
-        validSHA256(sha) && (1...kind.limit).contains(bytes) &&
-            (kind != .lyrics || (-30_000...30_000).contains(offset ?? 0))
-    }
-}
-
-private func validSHA256(_ value: String) -> Bool {
-    value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
-}
-
-struct PeerTrack: Codable, Equatable, Sendable {
-    let key: String
-    let title: String
-    let artist: String
-    let format: String
-    let frameHash: String?
-    let rate: UInt32
-    let channels: UInt32
-    let frames: UInt64
-    let audio: PeerAsset
-    let lyrics: PeerAsset?
-    let accompaniment: PeerAsset?
-    let romaji: PeerAsset?
-
-    init(key: String, title: String, artist: String, format: String, frameHash: String?,
-         rate: UInt32, channels: UInt32, frames: UInt64,
-         audio: PeerAsset, lyrics: PeerAsset?, accompaniment: PeerAsset?, romaji: PeerAsset? = nil) {
-        self.key = key
-        self.title = title
-        self.artist = artist
-        self.format = format
-        self.frameHash = frameHash
-        self.rate = rate
-        self.channels = channels
-        self.frames = frames
-        self.audio = audio
-        self.lyrics = lyrics
-        self.accompaniment = accompaniment
-        self.romaji = romaji
-    }
-
-    var valid: Bool {
-        let validKey = if let frameHash {
-            format == "flac" && validSHA256(frameHash) && key == "flac:" + frameHash
-        } else { format != "flac" && key == audio.sha }
-        return validKey && ["flac", "wav", "mp3", "m4a", "aac"].contains(format) &&
-            title.utf8.count <= 1024 && artist.utf8.count <= 1024 &&
-            rate > 0 && channels > 0 && frames > 0 &&
-            audio.validate(.audio) && lyrics?.validate(.lyrics) != false &&
-            accompaniment?.validate(.accompaniment) != false &&
-            romaji?.validate(.romaji) != false
-    }
-
-    func asset(_ kind: PeerAssetKind) -> PeerAsset? {
-        switch kind {
-        case .audio: audio
-        case .lyrics: lyrics
-        case .accompaniment: accompaniment
-        case .romaji: romaji
-        }
-    }
-}
-
-struct PeerDifference: Identifiable, Sendable {
-    let track: PeerTrack
-    let received: [PeerAssetKind]
-    let localTrack: PeerTrack?
-    let sent: [PeerAssetKind]
-    let warnings: [String]
-
-    var id: String { track.key }
-    var bytes: UInt64 { received.reduce(0) { $0 + (track.asset($1)?.bytes ?? 0) } }
-    var sendBytes: UInt64 { sent.reduce(0) { $0 + (localTrack?.asset($1)?.bytes ?? 0) } }
-    var transferable: Bool { !received.isEmpty || !sent.isEmpty }
-}
-
-struct PeerPreview: Sendable {
-    let localCount: Int
-    let remoteCount: Int
-    let differences: [PeerDifference]
-}
-
-enum PeerDirection {
-    case send, receive
-}
-
-enum PeerContent: Sendable {
-    case file(URL)
-    case text(Data)
-}
-
-struct PeerTransferResult: Sendable {
-    var completed = 0
-    var sent = 0
-    var skippedTracks = 0
-    var warnings: [String] = []
-}
-
-struct PeerPushReceipt: Sendable {
-    let received: Int
-    let skipped: Int
-    let warnings: [String]
-}
+import KareokeCore
 
 enum PeerSync {
     private struct ManifestPage: Decodable {
@@ -198,7 +50,7 @@ enum PeerSync {
     }
 
     static func sendPush(on connection: PeerConnection, device: String, library: TrackLibrary,
-                         progress: @Sendable (PeerTransferProgress) -> Void) async throws -> PeerTransferResult {
+                         progress: @escaping @Sendable (PeerTransferProgress) -> Void) async throws -> PeerTransferResult {
         let begun: PushStatus = try await request(["op": "begin-send"], on: connection)
         guard begun.status == "ok" else { throw LibraryError(LBG("peersync.err.cannot_begin_send")) }
         let snapshot = try await manifest(connection)
@@ -218,7 +70,7 @@ enum PeerSync {
     }
 
     static func receivePush(on connection: PeerConnection, count: Int, device: String, library: TrackLibrary,
-                            progress: @Sendable (PeerTransferProgress) -> Void) async throws -> PeerPushReceipt {
+                            progress: @escaping @Sendable (PeerTransferProgress) -> Void) async throws -> PeerPushReceipt {
         let snapshot = try await manifest(connection)
         guard snapshot.tracks.count <= count else { throw LibraryError(LBG("peersync.err.invalid_manifest")) }
         let preview = await library.peerPreview(snapshot.tracks, remoteDeleted: [], direction: .receive, includeRomaji: snapshot.romajiSync)
@@ -240,7 +92,7 @@ enum PeerSync {
 
     private static func transfer(_ entries: [PeerDifference], snapshot: Snapshot, on connection: PeerConnection,
                                  device: String, library: TrackLibrary,
-                                 progress: @Sendable (PeerTransferProgress) -> Void) async throws -> PeerTransferResult {
+                                 progress: @escaping @Sendable (PeerTransferProgress) -> Void) async throws -> PeerTransferResult {
         let fresh = Dictionary(uniqueKeysWithValues: snapshot.tracks.map { ($0.key, $0) })
         let songTotal = entries.count
         var result = PeerTransferResult()
@@ -361,19 +213,22 @@ enum PeerSync {
     }
 
     private static func fetch(_ connection: PeerConnection, track: PeerTrack, kind: PeerAssetKind,
-                              asset: PeerAsset, at file: URL, progress: (UInt64) -> Void) async throws -> Bool {
-        let manager = FileManager.default
-        if !manager.fileExists(atPath: file.path) && !manager.createFile(atPath: file.path, contents: nil) {
-            throw LibraryError(LBG("peersync.err.stage_create_failed"))
-        }
-        let handle = try FileHandle(forWritingTo: file)
-        defer { try? handle.close() }
-        var offset = try handle.seekToEnd()
-        if offset > asset.bytes {
-            try handle.truncate(atOffset: 0)
-            try handle.seek(toOffset: 0)
-            offset = 0
-        }
+                              asset: PeerAsset, at file: URL, progress: @escaping @Sendable (UInt64) -> Void) async throws -> Bool {
+        let offset: UInt64 = try await Task.detached(priority: .utility) {
+            let manager = FileManager.default
+            if !manager.fileExists(atPath: file.path) && !manager.createFile(atPath: file.path, contents: nil) {
+                throw LibraryError(LBG("peersync.err.stage_create_failed"))
+            }
+            let handle = try FileHandle(forWritingTo: file)
+            defer { try? handle.close() }
+            var current = try handle.seekToEnd()
+            if current > asset.bytes {
+                try handle.truncate(atOffset: 0)
+                try handle.seek(toOffset: 0)
+                current = 0
+            }
+            return current
+        }.value
         let response: Download = try await request(
             ["op": "get", "key": track.key, "kind": kind.rawValue, "sha": asset.sha, "offset": offset],
             on: connection)
@@ -381,50 +236,60 @@ enum PeerSync {
         guard response.status == "ready", response.offset == offset, response.bytes == asset.bytes else {
             throw LibraryError(LBG("peersync.reject.asset_changed"))
         }
-        progress(offset)
-        while offset < asset.bytes {
-            let chunk = try await readFrame(connection, type: 2, limit: min(Int(asset.bytes - offset), 65536))
-            try handle.write(contentsOf: chunk)
-            offset += UInt64(chunk.count)
-            progress(offset)
-        }
-        try handle.synchronize()
-        return true
+        return try await Task.detached(priority: .utility) {
+            let handle = try FileHandle(forWritingTo: file)
+            defer { try? handle.close() }
+            try handle.seek(toOffset: offset)
+            var currentOffset = offset
+            progress(currentOffset)
+            while currentOffset < asset.bytes {
+                try Task.checkCancellation()
+                let chunk = try await readFrame(connection, type: 2, limit: min(Int(asset.bytes - currentOffset), 65536))
+                try handle.write(contentsOf: chunk)
+                currentOffset += UInt64(chunk.count)
+                progress(currentOffset)
+            }
+            try handle.synchronize()
+            return true
+        }.value
     }
 
     private static func upload(_ connection: PeerConnection, track: PeerTrack, kind: PeerAssetKind,
                                content: PeerContent,
-                               progress: (UInt64, UInt64) -> Void) async throws -> String? {
+                               progress: @escaping @Sendable (UInt64, UInt64) -> Void) async throws -> String? {
         guard let asset = track.asset(kind) else { return LBG("peersync.err.mac_file_missing") }
-        let file: FileHandle?
-        let text: Data
-        switch content {
-        case .file(let url):
-            file = try FileHandle(forReadingFrom: url)
-            text = Data()
-        case .text(let data):
-            file = nil
-            text = data
-        }
-        defer { try? file?.close() }
         let trackJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(track))
         let message: [String: Any] = ["op": "put", "track": trackJSON, "kind": kind.rawValue]
         let response: Download = try await request(message, on: connection)
         if response.status == "exists" { return nil }
         guard response.status == "ready", let offset = response.offset, offset <= asset.bytes,
               response.bytes == asset.bytes else { return uploadFailure(response.status) }
-        try file?.seek(toOffset: offset)
-        var cursor = offset
-        progress(cursor, asset.bytes)
-        while cursor < asset.bytes {
-            let count = min(65536, Int(asset.bytes - cursor))
-            let bytes = try file?.read(upToCount: count) ?? (file == nil
-                ? Data(text[Int(cursor)..<(Int(cursor) + count)]) : Data())
-            guard bytes.count == count else { throw LibraryError(LBG("peersync.err.mac_file_changed")) }
-            try await connection.send(PeerFraming.frame(bytes, type: 2))
-            cursor += UInt64(count)
+        try await Task.detached(priority: .utility) {
+            let file: FileHandle?
+            let text: Data
+            switch content {
+            case .file(let url):
+                file = try FileHandle(forReadingFrom: url)
+                text = Data()
+            case .text(let data):
+                file = nil
+                text = data
+            }
+            defer { try? file?.close() }
+            try file?.seek(toOffset: offset)
+            var cursor = offset
             progress(cursor, asset.bytes)
-        }
+            while cursor < asset.bytes {
+                try Task.checkCancellation()
+                let count = min(65536, Int(asset.bytes - cursor))
+                let bytes = try file?.read(upToCount: count) ?? (file == nil
+                    ? Data(text[Int(cursor)..<(Int(cursor) + count)]) : Data())
+                guard bytes.count == count else { throw LibraryError(LBG("peersync.err.mac_file_changed")) }
+                try await connection.send(PeerFraming.frame(bytes, type: 2))
+                cursor += UInt64(count)
+                progress(cursor, asset.bytes)
+            }
+        }.value
         let receipt = try await JSONDecoder().decode(Download.self, from: readFrame(connection,
             type: 1, limit: 4096, timeout: 90))
         return receipt.status == "saved" ? nil : uploadFailure(receipt.status)
@@ -452,6 +317,6 @@ enum PeerSync {
         let header = try await connection.read(5, timeout: timeout)
         let count = PeerFraming.length(header.dropFirst())
         guard header.first == type, count > 0, count <= limit else { throw LibraryError(LBG("peersync.err.invalid_chunk")) }
-        return try await connection.read(count)
+        return try await connection.read(count, timeout: timeout)
     }
 }

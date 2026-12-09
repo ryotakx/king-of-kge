@@ -218,7 +218,7 @@ public final class PracticeViewController {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     dragStartY = event.getRawY();
-                    return false;
+                    return true;
                 case MotionEvent.ACTION_MOVE:
                     float dy = Math.max(0f, event.getRawY() - dragStartY);
                     if (dy > UiUtil.dp(context, 12)) {
@@ -227,16 +227,20 @@ public final class PracticeViewController {
                     }
                     return false;
                 case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
                     float totalDy = event.getRawY() - dragStartY;
                     if (totalDy > UiUtil.dp(context, 96)) {
                         listener.onCollapseRequested();
-                        return true;
                     } else if (root.getTranslationY() > 0f) {
                         root.animate().translationY(0f).setDuration(180).start();
-                        return true;
+                    } else {
+                        v.performClick();
                     }
-                    return false;
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    if (root.getTranslationY() > 0f) {
+                        root.animate().translationY(0f).setDuration(180).start();
+                    }
+                    return true;
                 default:
                     return false;
             }
@@ -646,7 +650,7 @@ public final class PracticeViewController {
             }
             vocalMixPill.setVisibility(hasAccompaniment ? View.VISIBLE : View.GONE);
             if (hasAccompaniment) {
-                vocalMixPill.setVocalPercent(VocalMixHelper.vocalPercentFromMix((float) state.accompanimentMix));
+                vocalMixPill.setState(VocalMixHelper.vocalPercentFromMix((float) state.accompanimentMix), state.vocalSolo);
             }
             accompProgressPill.setVisibility(View.GONE);
             boolean validBounds = state.loopStartFrame >= 0 && state.loopEndFrame > state.loopStartFrame;
@@ -736,6 +740,10 @@ public final class PracticeViewController {
     }
 
     public void setLyrics(LyricsEntity lyrics, boolean showRomaji) {
+        setLyrics(lyrics, null, showRomaji);
+    }
+
+    public void setLyrics(LyricsEntity lyrics, RomajiTextHelper.Assets preloadedAssets, boolean showRomaji) {
         this.currentLyrics = lyrics;
         lyricLines.clear();
         currentLyricIndex = -1;
@@ -758,12 +766,16 @@ public final class PracticeViewController {
                 String value = raw.trim();
                 if (!value.isEmpty() && !value.startsWith("{")) plain.add(value);
             }
-            RomajiTextHelper.Assets assets = RomajiTextHelper.loadForPlain(context, currentTrack, plain);
+            RomajiTextHelper.Assets assets = preloadedAssets != null
+                    ? preloadedAssets
+                    : RomajiTextHelper.loadForPlain(context, currentTrack, plain);
             lyricsAdapter.setData(null, plain, assets, showRomaji);
             romajiBtn.setVisibility(assets.available ? View.VISIBLE : View.GONE);
             styleRomajiButton(showRomaji);
         } else {
-            RomajiTextHelper.Assets assets = RomajiTextHelper.load(context, currentTrack, lyricLines);
+            RomajiTextHelper.Assets assets = preloadedAssets != null
+                    ? preloadedAssets
+                    : RomajiTextHelper.load(context, currentTrack, lyricLines);
             lyricsAdapter.setData(lyricLines, null, assets, showRomaji);
             romajiBtn.setVisibility(assets.available ? View.VISIBLE : View.GONE);
             styleRomajiButton(showRomaji);
@@ -811,7 +823,7 @@ public final class PracticeViewController {
         if (hasAccompaniment) {
             vocalMixPill.setVisibility(View.VISIBLE);
             accompProgressPill.setVisibility(View.GONE);
-            vocalMixPill.setVocalPercent(snapshot.vocalPercent());
+            vocalMixPill.setState(snapshot.vocalPercent(), snapshot.vocalSolo);
         } else if (generatingPercent >= 0 && generatingPercent < 100) {
             vocalMixPill.setVisibility(View.GONE);
             accompProgressPill.setVisibility(View.VISIBLE);
@@ -1032,14 +1044,22 @@ public final class PracticeViewController {
                 context, enabled ? palette.primary : palette.surfaceVariant, palette.ripple, 26f));
     }
 
+    private Boolean lastPitchSpeedChanged;
+
     private void stylePitchSpeedPill() {
         if (palette == null) return;
         boolean changed = snapshot != null && (Math.rint(snapshot.semitones) != 0
                 || Math.abs(snapshot.speed - 1.0) >= 0.005);
+        if (lastPitchSpeedChanged != null && lastPitchSpeedChanged == changed
+                && lastPitchPalettePrimary == palette.primary) return;
+        lastPitchSpeedChanged = changed;
+        lastPitchPalettePrimary = palette.primary;
         pitchSpeedPill.setTextColor(changed ? palette.primary : palette.ink);
         pitchSpeedPill.setBackground(UiUtil.rippleRounded(
                 context, changed ? palette.surfaceAccentTint : palette.surfaceVariant, palette.ripple, 20f));
     }
+
+    private int lastPitchPalettePrimary = 0;
 
     private boolean lastRomajiShown = true;
 

@@ -1,9 +1,15 @@
 package dev.kareoke.prototype;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -18,7 +24,10 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -28,6 +37,8 @@ import org.json.JSONObject;
 final class AppUpdater {
     static final String LATEST_RELEASE_URL = "https://api.github.com/repos/ryotakx/king-of-kge/releases/latest";
     static final String FALLBACK_RELEASE_PAGE = "https://github.com/ryotakx/king-of-kge/releases";
+    private static final int MAX_TEXT_BYTES = 2 * 1024 * 1024;
+    private static final long MAX_APK_BYTES = 512L * 1024 * 1024;
 
     record ReleaseInfo(
             String version,
@@ -107,13 +118,29 @@ final class AppUpdater {
         return null;
     }
 
+    static boolean isTrustedGithubUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) return false;
+        try {
+            URL url = new URL(rawUrl.trim());
+            if (!"https".equalsIgnoreCase(url.getProtocol())) return false;
+            String host = url.getHost();
+            if (host == null || host.isEmpty()) return false;
+            String lower = host.toLowerCase(Locale.ROOT);
+            return "github.com".equals(lower)
+                    || "api.github.com".equals(lower)
+                    || lower.endsWith(".githubusercontent.com");
+        } catch (Exception invalid) {
+            return false;
+        }
+    }
+
     static ReleaseInfo parseReleaseJson(String rawJson) throws JSONException {
         JSONObject obj = new JSONObject(rawJson);
         String tag = obj.getString("tag_name");
         String version = (tag.startsWith("v") || tag.startsWith("V")) ? tag.substring(1) : tag;
         String notes = obj.optString("body", "").trim();
         String htmlUrl = obj.optString("html_url", "");
-        if (!htmlUrl.toLowerCase(Locale.ROOT).startsWith("https://")) {
+        if (!isTrustedGithubUrl(htmlUrl)) {
             htmlUrl = FALLBACK_RELEASE_PAGE;
         }
 
@@ -129,7 +156,7 @@ final class AppUpdater {
                 if (asset == null) continue;
                 String name = asset.optString("name", "");
                 String url = asset.optString("browser_download_url", "");
-                if (!url.toLowerCase(Locale.ROOT).startsWith("https://")) continue;
+                if (!isTrustedGithubUrl(url)) continue;
                 if ("SHA256SUMS.txt".equals(name)) {
                     shaUrl = url;
                 } else if (name.toLowerCase(Locale.ROOT).endsWith(".apk")
@@ -192,8 +219,11 @@ final class AppUpdater {
             File partFile = null;
             try {
                 if (info.assetUrl() == null || info.assetName() == null
-                        || !info.assetUrl().toLowerCase(Locale.ROOT).startsWith("https://")) {
+                        || !isTrustedGithubUrl(info.assetUrl())) {
                     throw new IOException(lctx.getString(R.string.update_err_network));
+                }
+                if (!isTrustedGithubUrl(info.sha256Url())) {
+                    throw new IOException(lctx.getString(R.string.update_err_checksum));
                 }
                 File updatesDir = new File(app.getCacheDir(), "updates");
                 if (!updatesDir.exists() && !updatesDir.mkdirs()) {
@@ -231,6 +261,9 @@ final class AppUpdater {
                             out.write(buf, 0, read);
                             sha256.update(buf, 0, read);
                             written += read;
+                            if (written > MAX_APK_BYTES) {
+                                throw new IOException("APK exceeds size limit");
+                            }
                             long now = android.os.SystemClock.elapsedRealtime();
                             if (now - lastNotify >= 120 || (total > 0 && written >= total)) {
                                 lastNotify = now;
@@ -251,26 +284,37 @@ final class AppUpdater {
                     return;
                 }
 
-                if (info.sha256Url() != null && info.sha256Url().toLowerCase(Locale.ROOT).startsWith("https://")) {
-                    main.post(callback::onVerifying);
-                    HttpURLConnection shaConn = openHttps(info.sha256Url(), false);
-                    try {
-                        if (shaConn.getResponseCode() >= 200 && shaConn.getResponseCode() < 300) {
-                            String sums = readUtf8(shaConn.getInputStream());
-                            String expected = parseSha256Sum(sums, safeName);
-                            if (expected != null) {
-                                String actual = toHex(sha256.digest());
-                                if (!expected.equals(actual)) {
-                                    if (partFile.exists()) partFile.delete();
-                                    String msg = lctx.getString(R.string.update_err_checksum);
-                                    main.post(() -> callback.onError(msg));
-                                    return;
-                                }
-                            }
-                        }
-                    } finally {
-                        shaConn.disconnect();
+                main.post(callback::onVerifying);
+                HttpURLConnection shaConn = openHttps(info.sha256Url(), false);
+                String expected = null;
+                try {
+                    if (shaConn.getResponseCode() >= 200 && shaConn.getResponseCode() < 300) {
+                        String sums = readUtf8(shaConn.getInputStream());
+                        expected = parseSha256Sum(sums, safeName);
                     }
+                } finally {
+                    shaConn.disconnect();
+                }
+                if (expected == null) {
+                    if (partFile.exists()) partFile.delete();
+                    String msg = lctx.getString(R.string.update_err_checksum);
+                    main.post(() -> callback.onError(msg));
+                    return;
+                }
+                String actual = toHex(sha256.digest());
+                if (!MessageDigest.isEqual(
+                        expected.getBytes(StandardCharsets.US_ASCII),
+                        actual.getBytes(StandardCharsets.US_ASCII))) {
+                    if (partFile.exists()) partFile.delete();
+                    String msg = lctx.getString(R.string.update_err_checksum);
+                    main.post(() -> callback.onError(msg));
+                    return;
+                }
+                if (!verifyDownloadedApk(app, partFile)) {
+                    if (partFile.exists()) partFile.delete();
+                    String msg = lctx.getString(R.string.update_err_checksum);
+                    main.post(() -> callback.onError(msg));
+                    return;
                 }
 
                 if (destFile.exists()) destFile.delete();
@@ -300,7 +344,9 @@ final class AppUpdater {
         if (!activity.getPackageManager().canRequestPackageInstalls()) {
             Intent perm = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:" + activity.getPackageName()));
-            activity.startActivity(perm);
+            try {
+                activity.startActivity(perm);
+            } catch (ActivityNotFoundException ignored) { }
             return false;
         }
         Uri contentUri = FileProvider.getUriForFile(
@@ -308,15 +354,65 @@ final class AppUpdater {
         Intent install = new Intent(Intent.ACTION_VIEW);
         install.setDataAndType(contentUri, "application/vnd.android.package-archive");
         install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-        activity.startActivity(install);
-        return true;
+        try {
+            activity.startActivity(install);
+            return true;
+        } catch (ActivityNotFoundException ignored) {
+            return false;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static boolean verifyDownloadedApk(Context context, File apkFile) {
+        try {
+            PackageManager pm = context.getPackageManager();
+            int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? PackageManager.GET_SIGNING_CERTIFICATES
+                    : PackageManager.GET_SIGNATURES;
+            PackageInfo archive = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), flags);
+            if (archive == null || !context.getPackageName().equals(archive.packageName)) {
+                return false;
+            }
+            PackageInfo installed = pm.getPackageInfo(context.getPackageName(), flags);
+            Set<String> archiveSigners = signerDigests(archive);
+            Set<String> installedSigners = signerDigests(installed);
+            return !archiveSigners.isEmpty()
+                    && !installedSigners.isEmpty()
+                    && !Collections.disjoint(installedSigners, archiveSigners);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static Set<String> signerDigests(PackageInfo info) throws Exception {
+        Set<String> digests = new HashSet<>();
+        if (info == null) return digests;
+        Signature[] signatures = null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && info.signingInfo != null) {
+            SigningInfo signingInfo = info.signingInfo;
+            signatures = signingInfo.hasMultipleSigners()
+                    ? signingInfo.getApkContentsSigners()
+                    : signingInfo.getSigningCertificateHistory();
+        }
+        if ((signatures == null || signatures.length == 0) && info.signatures != null) {
+            signatures = info.signatures;
+        }
+        if (signatures == null) return digests;
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        for (Signature signature : signatures) {
+            if (signature == null) continue;
+            digests.add(toHex(sha.digest(signature.toByteArray())));
+            sha.reset();
+        }
+        return digests;
     }
 
     private static HttpURLConnection openHttps(String initialUrl, boolean githubApi) throws IOException {
         String current = initialUrl;
         for (int hops = 0; hops < 6; hops++) {
-            if (!current.toLowerCase(Locale.ROOT).startsWith("https://")) {
-                throw new IOException("HTTPS required");
+            if (!isTrustedGithubUrl(current)) {
+                throw new IOException("Untrusted update URL");
             }
             HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
             conn.setInstanceFollowRedirects(false);
@@ -346,8 +442,13 @@ final class AppUpdater {
         try (InputStream stream = new BufferedInputStream(in);
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             byte[] buf = new byte[8192];
+            int total = 0;
             int n;
             while ((n = stream.read(buf)) != -1) {
+                total += n;
+                if (total > MAX_TEXT_BYTES) {
+                    throw new IOException("Response too large");
+                }
                 out.write(buf, 0, n);
             }
             return out.toString(StandardCharsets.UTF_8.name());

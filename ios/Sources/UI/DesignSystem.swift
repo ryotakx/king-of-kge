@@ -1,3 +1,4 @@
+import KareokeCore
 import SwiftUI
 import UIKit
 
@@ -91,94 +92,6 @@ struct Palette: Equatable {
 
     static func confirm() {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-    }
-}
-
-func playbackTime(_ seconds: Double) -> String {
-    let clamped = max(0, Int(seconds.isFinite ? seconds : 0))
-    return String(format: "%02d:%02d", clamped / 60, clamped % 60)
-}
-
-func exactTime(_ frames: UInt64, rate: UInt32) -> String {
-    let safeRate = max(1, Double(rate > 0 ? rate : 44_100))
-    let millis = max(0, Int((Double(frames) * 1000.0 / safeRate).rounded()))
-    let minutes = millis / 60_000
-    let seconds = (millis % 60_000) / 1000
-    let centis = (millis % 1000) / 10
-    return String(format: "%02d:%02d.%02d", minutes, seconds, centis)
-}
-
-func formatBytes(_ bytes: Int64) -> String {
-    ByteCountFormatter.string(fromByteCount: max(0, bytes), countStyle: .file)
-}
-
-@MainActor func pitchBadgeText(_ semitones: Double) -> String {
-    let pitch = Int(semitones.rounded())
-    if pitch == 0 { return L("pitch.original") }
-    return pitch > 0 ? L("pitch.up.short", pitch) : L("pitch.down.short", -pitch)
-}
-
-@MainActor func pitchFullText(_ semitones: Double) -> String {
-    let pitch = Int(semitones.rounded())
-    if pitch == 0 { return L("pitch.original") }
-    return pitch > 0 ? L("pitch.up.full", pitch) : L("pitch.down.full", -pitch)
-}
-
-@MainActor func trackTuningSummary(pitch: Double, speed: Double) -> String {
-    let roundedPitch = Int(pitch.rounded())
-    let speedChanged = abs(speed - 1.0) >= 0.005
-    if roundedPitch == 0 && !speedChanged { return "" }
-    var parts: [String] = []
-    if roundedPitch != 0 {
-        parts.append(pitchBadgeText(pitch))
-    }
-    if speedChanged {
-        parts.append(String(format: "%.2f×", speed))
-    }
-    return parts.joined(separator: " · ")
-}
-
-enum VocalMixHelper {
-    static let defaultHalfMicPercent = 30
-    static let presets = [0, 15, 30, 50, 100]
-
-    static func clampVocalPercent(_ value: Int) -> Int {
-        min(100, max(0, value))
-    }
-
-    static func clampHalfMicPercent(_ value: Int) -> Int {
-        min(99, max(1, value))
-    }
-
-    static func vocalPercent(fromMix mix: Double) -> Int {
-        clampVocalPercent(Int(((1.0 - min(1.0, max(0.0, mix))) * 100.0).rounded()))
-    }
-
-    static func mix(fromVocalPercent vocalPercent: Int) -> Double {
-        1.0 - Double(clampVocalPercent(vocalPercent)) / 100.0
-    }
-
-    static func modeIndex(for vocalPercent: Int) -> Int {
-        if vocalPercent >= 100 { return 0 }
-        if vocalPercent <= 0 { return 2 }
-        return 1
-    }
-
-    @MainActor static func pillLabel(for vocalPercent: Int) -> String {
-        if vocalPercent >= 100 { return L("mix.original") }
-        if vocalPercent <= 0 { return L("mix.pure") }
-        return L("mix.half_fmt", vocalPercent)
-    }
-
-    @MainActor static func readoutLabel(for vocalPercent: Int) -> String {
-        let clamped = clampVocalPercent(vocalPercent)
-        return L("mix.readout.fmt", clamped, 100 - clamped)
-    }
-
-    @MainActor static func miniPlayerBadge(for vocalPercent: Int) -> String {
-        if vocalPercent >= 100 { return "" }
-        if vocalPercent <= 0 { return L("mix.pure") }
-        return L("mix.half_fmt", vocalPercent)
     }
 }
 
@@ -346,6 +259,8 @@ struct SegmentedPillControl<Selection: Hashable>: View {
                     Text(item.title)
                         .font(.system(size: 13.5, weight: .bold))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                        .padding(.horizontal, 4)
                         .foregroundStyle(
                             selected
                                 ? (primaryIndicator ? palette.onPrimary : palette.ink)

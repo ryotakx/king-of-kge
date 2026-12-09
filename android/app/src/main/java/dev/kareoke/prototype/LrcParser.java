@@ -18,8 +18,12 @@ public final class LrcParser {
         }
     }
 
-    private static final Pattern TIMESTAMP = Pattern.compile(
+        private static final Pattern TIMESTAMP = Pattern.compile(
             "\\[(\\d{1,3}):(\\d{2})(?:[\\.:](\\d{1,3}))?\\]");
+    private static final Pattern LEADING_STAMPS = Pattern.compile(
+            "^\\s*((?:\\[\\d{1,3}:\\d{2}(?:[\\.:]\\d{1,3})?\\]\\s*)+)(.*)$");
+    private static final Pattern INLINE_TAG = Pattern.compile(
+            "\\[\\d{1,3}:\\d{2}(?:[\\.:]\\d{1,3})?\\]|<\\d{1,3}:\\d{2}(?:[\\.:]\\d{1,3})?>");
     private static final Pattern OFFSET = Pattern.compile(
             "\\[offset:([+-]?\\d+)\\]", Pattern.CASE_INSENSITIVE);
 
@@ -40,9 +44,10 @@ public final class LrcParser {
                 }
                 continue;
             }
-            Matcher timestamps = TIMESTAMP.matcher(value);
+            Matcher leading = LEADING_STAMPS.matcher(value);
+            if (!leading.matches()) continue;
+            Matcher timestamps = TIMESTAMP.matcher(leading.group(1));
             List<Long> times = new ArrayList<>();
-            int textStart = -1;
             while (timestamps.find()) {
                 long minutes = Long.parseLong(timestamps.group(1));
                 long seconds = Long.parseLong(timestamps.group(2));
@@ -55,10 +60,9 @@ public final class LrcParser {
                     else fractionMs = fraction;
                 }
                 times.add(minutes * 60_000 + seconds * 1000 + fractionMs);
-                textStart = timestamps.end();
             }
-            if (times.isEmpty() || textStart < 0) continue;
-            String text = value.substring(textStart).trim();
+            if (times.isEmpty()) continue;
+            String text = INLINE_TAG.matcher(leading.group(2)).replaceAll("").trim();
             if (text.isEmpty()) continue;
             for (long time : times) {
                 lines.add(new Line(Math.max(0, time + offsetMs), text));

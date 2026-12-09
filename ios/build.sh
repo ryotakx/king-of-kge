@@ -4,9 +4,6 @@ set -euo pipefail
 base=$(cd "$(dirname "$0")" && pwd -P)
 root=$(dirname "$base")
 output="$base/.build"
-if [[ -z "${DEVELOPER_DIR:-}" ]] && ! DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -version >/dev/null 2>&1; then
-    true
-fi
 if [[ -z "${DEVELOPER_DIR:-}" ]] && ! xcodebuild -version >/dev/null 2>&1; then
     for candidate in /Applications/Xcode.app /Applications/Xcode-*.app; do
         if [[ -x "$candidate/Contents/Developer/usr/bin/xcodebuild" ]]; then
@@ -48,10 +45,11 @@ if [[ "$mode" == "simulator" ]]; then
             udid=$(xcrun simctl list devices available | awk -F '[()]' '/iPhone / {print $2; exit}')
         fi
         if [[ -n "$udid" ]]; then
-            xcode_contents=$(dirname "$DEVELOPER_DIR")
-            if [[ -d "$DEVELOPER_DIR/Applications/Simulator.app" ]]; then
-                open -a "$DEVELOPER_DIR/Applications/Simulator.app" || true
-            elif [[ -d "$xcode_contents/Applications/DeviceHub.app" ]]; then
+            resolved_dev_dir="${DEVELOPER_DIR:-$(xcode-select -p 2>/dev/null || true)}"
+            xcode_contents="${resolved_dev_dir:+$(dirname "$resolved_dev_dir")}"
+            if [[ -n "$resolved_dev_dir" && -d "$resolved_dev_dir/Applications/Simulator.app" ]]; then
+                open -a "$resolved_dev_dir/Applications/Simulator.app" || true
+            elif [[ -n "$xcode_contents" && -d "$xcode_contents/Applications/DeviceHub.app" ]]; then
                 open -a "$xcode_contents/Applications/DeviceHub.app" || true
             else
                 open -a Simulator || true

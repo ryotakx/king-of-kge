@@ -196,7 +196,7 @@ final class UpdateDialog {
 
                 activeCancel[0] = AppUpdater.downloadAndVerify(activity, info, new AppUpdater.DownloadCallback() {
                     @Override public void onProgress(long bytesWritten, long totalBytes) {
-                        if (dismissed[0]) return;
+                        if (dismissed[0] || activity.isFinishing() || activity.isDestroyed()) return;
                         if (totalBytes > 0) {
                             progressBar.setIndeterminate(false);
                             progressBar.setProgress((int) Math.min(1000L, (bytesWritten * 1000L) / totalBytes));
@@ -208,7 +208,7 @@ final class UpdateDialog {
                     }
 
                     @Override public void onVerifying() {
-                        if (dismissed[0]) return;
+                        if (dismissed[0] || activity.isFinishing() || activity.isDestroyed()) return;
                         progressBar.setIndeterminate(true);
                         progressLabel.setText(R.string.update_verifying);
                         primaryBtn.setEnabled(false);
@@ -218,7 +218,7 @@ final class UpdateDialog {
                     @Override public void onReady(File apkFile) {
                         activeCancel[0] = null;
                         readyApk[0] = apkFile;
-                        if (dismissed[0]) return;
+                        if (dismissed[0] || activity.isFinishing() || activity.isDestroyed()) return;
                         progressBox.setVisibility(View.GONE);
                         badgeText.setText(R.string.update_badge_ready);
                         badgeText.setTextColor(palette.primary);
@@ -241,7 +241,7 @@ final class UpdateDialog {
 
                     @Override public void onCancelled() {
                         activeCancel[0] = null;
-                        if (dismissed[0]) return;
+                        if (dismissed[0] || activity.isFinishing() || activity.isDestroyed()) return;
                         progressBox.setVisibility(View.GONE);
                         badgeText.setText(R.string.update_badge_available);
                         statusTitle.setText(activity.getString(R.string.update_new_version_found, info.version()));
@@ -256,7 +256,7 @@ final class UpdateDialog {
 
                     @Override public void onError(String message) {
                         activeCancel[0] = null;
-                        if (dismissed[0]) return;
+                        if (dismissed[0] || activity.isFinishing() || activity.isDestroyed()) return;
                         progressBox.setVisibility(View.GONE);
                         badgeText.setText(R.string.update_badge_failed);
                         badgeText.setTextColor(palette.danger);
@@ -280,7 +280,7 @@ final class UpdateDialog {
                 setCheckingState.run();
                 AppUpdater.checkLatest(activity, new AppUpdater.CheckCallback() {
                     @Override public void onUpToDate(String currentVersion) {
-                        if (dismissed[0]) return;
+                        if (dismissed[0] || activity.isFinishing() || activity.isDestroyed()) return;
                         badgeText.setText(R.string.update_badge_latest);
                         badgeText.setTextColor(palette.primary);
                         badgeText.setBackground(UiUtil.rounded(activity, palette.surfaceAccentTint, 14f));
@@ -297,7 +297,7 @@ final class UpdateDialog {
 
                     @Override public void onUpdateAvailable(AppUpdater.ReleaseInfo info) {
                         latestInfo[0] = info;
-                        if (dismissed[0]) return;
+                        if (dismissed[0] || activity.isFinishing() || activity.isDestroyed()) return;
                         badgeText.setText(R.string.update_badge_available);
                         badgeText.setTextColor(palette.primary);
                         badgeText.setBackground(UiUtil.rounded(activity, palette.surfaceAccentTint, 14f));
@@ -314,7 +314,9 @@ final class UpdateDialog {
                         githubBtn.setVisibility(View.VISIBLE);
                         githubBtn.setOnClickListener(v -> {
                             UiUtil.hapticTick(v);
-                            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(info.htmlUrl())));
+                            try {
+                                activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(info.htmlUrl())));
+                            } catch (android.content.ActivityNotFoundException ignored) { }
                         });
 
                         if (info.assetUrl() != null) {
@@ -331,13 +333,15 @@ final class UpdateDialog {
                             primaryBtn.setAlpha(1.0f);
                             primaryBtn.setOnClickListener(v -> {
                                 UiUtil.hapticConfirm(v);
-                                activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(info.htmlUrl())));
+                                try {
+                                    activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(info.htmlUrl())));
+                                } catch (android.content.ActivityNotFoundException ignored) { }
                             });
                         }
                     }
 
                     @Override public void onError(String message) {
-                        if (dismissed[0]) return;
+                        if (dismissed[0] || activity.isFinishing() || activity.isDestroyed()) return;
                         badgeText.setText(R.string.update_badge_failed);
                         badgeText.setTextColor(palette.danger);
                         badgeText.setBackground(UiUtil.rounded(activity, palette.dangerTint, 14f));

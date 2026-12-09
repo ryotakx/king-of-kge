@@ -36,6 +36,8 @@ public final class PitchSpeedSheet {
     private final TextView speedValueView;
     private final Slider speedSlider;
     private final ImageView miniPlayBtn;
+    private final TextView minusPitchBtn;
+    private final TextView plusPitchBtn;
     private final TextView[] presetViews = new TextView[SPEED_PRESETS.length];
     private final ThemePalette palette;
     private final Context context;
@@ -128,8 +130,8 @@ public final class PitchSpeedSheet {
         LinearLayout.LayoutParams pcLp = new LinearLayout.LayoutParams(-1, -2);
         pcLp.topMargin = UiUtil.dp(context, 12);
 
-        TextView minusPitch = pillButton(context.getString(R.string.pitch_step_minus), false);
-        minusPitch.setOnClickListener(v -> stepPitch(-1, v));
+        minusPitchBtn = pillButton(context.getString(R.string.pitch_step_minus), false);
+        minusPitchBtn.setOnClickListener(v -> stepPitch(-1, v));
         TextView zeroPitch = pillButton(context.getString(R.string.pitch_original), false);
         zeroPitch.setOnClickListener(v -> {
             this.semitones = 0;
@@ -137,17 +139,17 @@ public final class PitchSpeedSheet {
             syncUi(false);
             dispatchNow();
         });
-        TextView plusPitch = pillButton(context.getString(R.string.pitch_step_plus), false);
-        plusPitch.setOnClickListener(v -> stepPitch(1, v));
+        plusPitchBtn = pillButton(context.getString(R.string.pitch_step_plus), false);
+        plusPitchBtn.setOnClickListener(v -> stepPitch(1, v));
 
         LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, UiUtil.dp(context, 44), 1f);
         b1.setMarginEnd(UiUtil.dp(context, 8));
         LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, UiUtil.dp(context, 44), 0.9f);
         b2.setMarginEnd(UiUtil.dp(context, 8));
         LinearLayout.LayoutParams b3 = new LinearLayout.LayoutParams(0, UiUtil.dp(context, 44), 1f);
-        pitchControls.addView(minusPitch, b1);
+        pitchControls.addView(minusPitchBtn, b1);
         pitchControls.addView(zeroPitch, b2);
-        pitchControls.addView(plusPitch, b3);
+        pitchControls.addView(plusPitchBtn, b3);
         pitchCard.addView(pitchControls, pcLp);
         body.addView(pitchCard);
 
@@ -245,6 +247,10 @@ public final class PitchSpeedSheet {
         return dialog.isShowing();
     }
 
+    public void dismiss() {
+        if (dialog.isShowing()) dialog.dismiss();
+    }
+
     public void updatePlayState(boolean playing) {
         this.playing = playing;
         UiUtil.tintIcon(miniPlayBtn, playing ? R.drawable.ic_pause : R.drawable.ic_play, palette.ink);
@@ -263,6 +269,13 @@ public final class PitchSpeedSheet {
     private void syncUi(boolean syncSlider) {
         pitchValueView.setText(UiUtil.formatSemitones(context, semitones));
         pitchValueView.setTextColor(semitones == 0 ? palette.ink : palette.primary);
+
+        boolean canMinus = semitones > -6;
+        boolean canPlus = semitones < 6;
+        minusPitchBtn.setEnabled(canMinus);
+        minusPitchBtn.setAlpha(canMinus ? 1f : 0.35f);
+        plusPitchBtn.setEnabled(canPlus);
+        plusPitchBtn.setAlpha(canPlus ? 1f : 0.35f);
 
         speedValueView.setText(String.format(Locale.US, "%.2f×", speed));
         speedValueView.setTextColor(Math.abs(speed - 1.0) < 0.005 ? palette.ink : palette.primary);

@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import dev.kareoke.prototype.ui.practice.RomajiTextHelper;
 
 public final class LibraryRepository {
     public interface Callback<T> {
@@ -143,8 +144,13 @@ public final class LibraryRepository {
 
     LibraryRepository(Context context) {
         this.context = context.getApplicationContext();
+        LocaleUtil.init(this.context);
         database = LibraryDatabase.get(this.context);
         dao = database.libraryDao();
+    }
+
+    private String str(int resId, Object... args) {
+        return LocaleUtil.localized(context).getString(resId, args);
     }
 
     void loadCurrent(Callback<CurrentTrack> callback) {
@@ -273,7 +279,7 @@ public final class LibraryRepository {
                 File[] files = directory.listFiles((dir, name) ->
                         isSupportedAudioName(name));
                 if (files == null || files.length == 0)
-                    throw new IOException("没有待导入的音频");
+                    throw new IOException(str(R.string.err_repo_no_pending_audio));
                 java.util.Arrays.sort(files, (left, right) ->
                         left.getName().compareToIgnoreCase(right.getName()));
                 List<CurrentTrack> imported = new ArrayList<>();
@@ -305,36 +311,40 @@ public final class LibraryRepository {
 
     private CurrentTrack importAudioBlocking(Uri uri, String displayName,
                                              boolean makeCurrent, PeerAudio peer) throws Exception {
-        if (isAccompanimentName(displayName)) throw new IOException("这是伴奏文件，请与原曲一起从电脑导入");
+        if (isAccompanimentName(displayName)) throw new IOException(str(R.string.err_repo_accomp_from_pc));
         File temporary = new File(context.getFilesDir(),
                 "import-" + UUID.randomUUID() + ".part");
         try {
-            ImportedAudio imported = copyAndValidate(uri, temporary);
+            boolean ncmName = displayName != null && displayName.toLowerCase(Locale.ROOT).endsWith(".ncm");
+            String effectiveDisplayName = (peer == null && ncmName)
+                    ? displayName.replaceFirst("(?i)\\.ncm$", "")
+                    : displayName;
+            ImportedAudio imported = copyAndValidate(uri, temporary, peer == null);
             if (AccompanimentModel.KIM.equals(AccompanimentModel.read(temporary)))
-                throw new IOException("这是 Kim 伴奏，请与原曲一起从电脑导入");
+                throw new IOException(str(R.string.err_repo_kim_from_pc));
             String key = "flac".equals(imported.format) ? "flac:" + flacAudioIdentity(temporary) : imported.sha256;
             if (peer != null && (!peer.key.equals(key) || !peer.sha.equals(imported.sha256) ||
-                    !peer.format.equals(imported.format))) throw new IOException("原曲身份与清单不符");
+                    !peer.format.equals(imported.format))) throw new IOException(str(R.string.err_repo_peer_identity_mismatch));
             EmbeddedTags tags = readEmbeddedTags(temporary);
-            TrackMetadataParser.Parsed parsed = TrackMetadataParser.resolve(tags.title, tags.artist, displayName);
+            TrackMetadataParser.Parsed parsed = TrackMetadataParser.resolve(tags.title, tags.artist, effectiveDisplayName);
             CurrentTrack result = database.runInTransaction(() -> {
                 TrackEntity track = findPeerTrack(imported.sha256, key);
                 if (track == null) {
                     TrackEntity existingRow = dao.findTrackByHash(imported.sha256);
                     File directory = new File(context.getFilesDir(), "tracks");
                     if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory())
-                        throw new IOException("无法创建曲库目录");
+                        throw new IOException(str(R.string.err_repo_create_library_dir));
                     File destination = existingRow == null ? new File(directory, imported.sha256 + "." + imported.format)
                             : fileFor(existingRow);
                     if (destination.isFile()) {
-                        if (!sha256(destination).equals(imported.sha256)) throw new IOException("曲库副本校验失败");
+                        if (!sha256(destination).equals(imported.sha256)) throw new IOException(str(R.string.err_repo_copy_verify_failed));
                     } else move(temporary, destination);
-                    track = existingRow != null ? existingRow : new TrackEntity(UUID.randomUUID().toString(), imported.sha256, displayName,
+                    track = existingRow != null ? existingRow : new TrackEntity(UUID.randomUUID().toString(), imported.sha256, effectiveDisplayName,
                             peer == null || peer.title.isBlank() ? parsed.title : peer.title,
                             peer == null ? parsed.artist : peer.artist, "tracks/" + destination.getName(),
                             imported.format, imported.sampleRate, imported.channels, imported.durationFrames,
                             imported.sizeBytes, System.currentTimeMillis());
-                    if (existingRow == null && dao.insertTrack(track) == -1) throw new IOException("无法登记曲目信息");
+                    if (existingRow == null && dao.insertTrack(track) == -1) throw new IOException(str(R.string.err_repo_register_track_failed));
                 }
                 dao.deleteSyncIgnore(PEER_DELETIONS, key);
                 PracticeStateEntity state = dao.getPracticeState();
@@ -355,7 +365,7 @@ public final class LibraryRepository {
         worker.execute(() -> {
             try {
                 TrackEntity track = dao.getTrack(trackId);
-                if (track == null) throw new IllegalStateException("曲目不存在");
+                if (track == null) throw new IllegalStateException(str(R.string.err_repo_track_missing));
                 PracticeStateEntity old = dao.getPracticeState();
                 PracticeStateEntity state = old != null && trackId.equals(old.trackId)
                         ? old : freshPracticeState(track);
@@ -375,9 +385,9 @@ public final class LibraryRepository {
         worker.execute(() -> {
             try {
                 int updated = dao.updateTrackMetadata(trackId, displayName, title, artist);
-                if (updated != 1) throw new IllegalStateException("曲目不存在");
+                if (updated != 1) throw new IllegalStateException(str(R.string.err_repo_track_missing));
                 TrackEntity track = dao.getTrack(trackId);
-                if (track == null) throw new IllegalStateException("曲目不存在");
+                if (track == null) throw new IllegalStateException(str(R.string.err_repo_track_missing));
                 main.post(() -> callback.onResult(track));
             } catch (Exception error) {
                 postError(callback, error);
@@ -389,7 +399,7 @@ public final class LibraryRepository {
         worker.execute(() -> {
             try {
                 TrackEntity deleted = dao.getTrack(trackId);
-                if (deleted == null) throw new IOException("曲目不存在");
+                if (deleted == null) throw new IOException(str(R.string.err_repo_track_missing));
                 File deletedFile = fileFor(deleted);
                 String key = sourceKeyForDeletion(deleted);
                 long ignoredAt = System.currentTimeMillis();
@@ -451,14 +461,14 @@ public final class LibraryRepository {
                             Callback<LyricsEntity> callback) {
         worker.execute(() -> {
             try {
-                if (track == null) throw new IOException("曲目不存在");
+                if (track == null) throw new IOException(str(R.string.err_repo_track_missing));
                 LyricsEntity current = dao.getLyrics(track.id);
-                if (current == null) throw new IOException("尚未导入歌词");
+                if (current == null) throw new IOException(str(R.string.err_repo_no_lyrics));
                 long offset = Math.max(-30_000,
                         Math.min(30_000, current.offsetMs + deltaMs));
                 if (dao.updateLyricsOffset(track.id, offset,
                         System.currentTimeMillis()) != 1)
-                    throw new IOException("歌词更新失败");
+                    throw new IOException(str(R.string.err_repo_lyrics_update_failed));
                 LyricsEntity updated = dao.getLyrics(track.id);
                 main.post(() -> callback.onResult(updated));
             } catch (Exception error) {
@@ -473,7 +483,7 @@ public final class LibraryRepository {
                 File[] files = directory.listFiles((dir, name) ->
                         name.toLowerCase(Locale.ROOT).endsWith(".lrc"));
                 if (files == null || files.length == 0)
-                    throw new IOException("没有待导入的 LRC");
+                    throw new IOException(str(R.string.err_repo_no_pending_lrc));
                 Map<String, TrackEntity> byName = new LinkedHashMap<>();
                 for (TrackEntity track : dao.getTracks()) {
                     byName.put(LrcParser.normalizedMatchName(track.title), track);
@@ -495,22 +505,59 @@ public final class LibraryRepository {
         });
     }
 
-    void listRegions(String trackId, Callback<List<PracticeRegionEntity>> callback) {
+    void deleteLyrics(String trackId, Callback<Boolean> callback) {
         worker.execute(() -> {
             try {
-                List<PracticeRegionEntity> regions = dao.getRegions(trackId);
-                main.post(() -> callback.onResult(regions));
+                if (trackId == null || trackId.isBlank()) throw new IOException(str(R.string.err_repo_track_missing));
+                database.runInTransaction(() -> {
+                    dao.deleteLyrics(trackId);
+                    return null;
+                });
+                RomajiStore.delete(context, trackId);
+                main.post(() -> callback.onResult(true));
             } catch (Exception error) {
                 postError(callback, error);
             }
         });
     }
 
-    void saveRegion(PracticeRegionEntity region, Callback<PracticeRegionEntity> callback) {
+    void importAccompaniment(Uri uri, TrackEntity track, Callback<Boolean> callback) {
+        worker.execute(() -> {
+            File temporary = new File(context.getFilesDir(), "accomp-" + UUID.randomUUID() + ".part");
+            try {
+                if (track == null) throw new IOException(str(R.string.err_repo_track_missing));
+                try (InputStream input = context.getContentResolver().openInputStream(uri);
+                     FileOutputStream output = new FileOutputStream(temporary)) {
+                    if (input == null) throw new IOException(str(R.string.err_repo_read_file_failed));
+                    byte[] buffer = new byte[65536];
+                    long total = 0;
+                    int count;
+                    while ((count = input.read(buffer)) != -1) {
+                        total += count;
+                        if (total > 300L * 1024 * 1024)
+                            throw new IOException(LocaleUtil.localized(context).getString(R.string.server_file_too_large));
+                        output.write(buffer, 0, count);
+                    }
+                    output.getFD().sync();
+                }
+                importAccompanimentBlocking(track, temporary, false);
+                main.post(() -> callback.onResult(true));
+            } catch (Exception error) {
+                postError(callback, error);
+            } finally {
+                if (temporary.isFile() && !temporary.delete()) temporary.deleteOnExit();
+            }
+        });
+    }
+
+    void loadRomajiAssets(TrackEntity track, List<LrcParser.Line> lyricLines, List<String> plainLines,
+                          Callback<RomajiTextHelper.Assets> callback) {
         worker.execute(() -> {
             try {
-                dao.putRegion(region);
-                main.post(() -> callback.onResult(region));
+                RomajiTextHelper.Assets assets = plainLines != null
+                        ? RomajiTextHelper.loadForPlain(context, track, plainLines)
+                        : RomajiTextHelper.load(context, track, lyricLines);
+                main.post(() -> callback.onResult(assets));
             } catch (Exception error) {
                 postError(callback, error);
             }
@@ -589,13 +636,13 @@ public final class LibraryRepository {
     }
 
     void importPeerLyricsBlocking(TrackEntity track, String text, long offsetMs) throws Exception {
-        if (text.isBlank()) throw new IOException("歌词为空");
+        if (text.isBlank()) throw new IOException(str(R.string.err_repo_lyrics_empty));
         database.runInTransaction(() -> {
-            if (dao.getTrack(track.id) == null) throw new IOException("歌曲已被移除");
+            if (dao.getTrack(track.id) == null) throw new IOException(str(R.string.err_repo_song_removed));
             LyricsEntity previous = dao.getLyrics(track.id);
             if (previous != null) {
                 if (!previous.rawText.equals(text) || previous.offsetMs != offsetMs)
-                    throw new IOException("手机已有歌词");
+                    throw new IOException(str(R.string.err_repo_phone_has_lyrics));
                 return null;
             }
             dao.putLyrics(new LyricsEntity(track.id, LrcParser.parse(PeerLyrics.lyricsText(text)).isEmpty() ? "text" : "lrc",
@@ -605,7 +652,7 @@ public final class LibraryRepository {
     }
 
     void importPeerRomajiBlocking(TrackEntity track, File file) throws Exception {
-        if (track == null || dao.getTrack(track.id) == null) throw new IOException("歌曲已被移除");
+        if (track == null || dao.getTrack(track.id) == null) throw new IOException(str(R.string.err_repo_song_removed));
         if (RomajiStore.exists(context, track.id)) return;
         byte[] bytes = Files.readAllBytes(file.toPath());
         RomajiStore.saveValidatedPeerBytes(context, track.id, bytes);
@@ -636,8 +683,8 @@ public final class LibraryRepository {
                            Callback<SyncedLyricsResult> callback) {
         worker.execute(() -> {
             try {
-                if (track == null) throw new IOException("曲目不存在");
-                if (text == null || text.isBlank()) throw new IOException("歌词为空");
+                if (track == null) throw new IOException(str(R.string.err_repo_track_missing));
+                if (text == null || text.isBlank()) throw new IOException(str(R.string.err_repo_lyrics_empty));
                 LyricsEntity previous = dao.getLyrics(track.id);
                 if (previous != null && "local".equals(previous.origin) &&
                         !previous.rawText.equals(text)) {
@@ -664,7 +711,7 @@ public final class LibraryRepository {
     }
 
     SyncedLyricsResult importPhoneLyricsBlocking(TrackEntity track, String sourceText, String text) throws Exception {
-        if (track == null || text == null || text.isBlank()) throw new IOException("歌词为空");
+        if (track == null || text == null || text.isBlank()) throw new IOException(str(R.string.err_repo_lyrics_empty));
         LyricsEntity previous = dao.getLyrics(track.id);
         if (previous != null) {
             // Re-imported LRC can differ only in conversion formatting, and sync
@@ -718,7 +765,8 @@ public final class LibraryRepository {
                         }
                     }
                 }
-                TrackMenuState result = new TrackMenuState(lyrics != null, mode);
+                boolean hasAccompaniment = track != null && accompanimentFile(context, track.id).isFile();
+                TrackMenuState result = new TrackMenuState(lyrics != null, hasAccompaniment, mode);
                 main.post(() -> callback.onResult(result));
             } catch (Exception error) {
                 postError(callback, error);
@@ -728,18 +776,20 @@ public final class LibraryRepository {
 
     static final class TrackMenuState {
         final boolean hasLyrics;
+        final boolean hasAccompaniment;
         final TrackManualFetchMode fetchMode;
 
-        TrackMenuState(boolean hasLyrics, TrackManualFetchMode fetchMode) {
+        TrackMenuState(boolean hasLyrics, boolean hasAccompaniment, TrackManualFetchMode fetchMode) {
             this.hasLyrics = hasLyrics;
+            this.hasAccompaniment = hasAccompaniment;
             this.fetchMode = fetchMode;
         }
     }
 
     SyncedLyricsResult storeSyncedLyricsBlocking(
             TrackEntity track, String text, long sourceRevision) throws Exception {
-        if (track == null) throw new IOException("曲目不存在");
-        if (text == null || text.isBlank()) throw new IOException("歌词为空");
+        if (track == null) throw new IOException(str(R.string.err_repo_track_missing));
+        if (text == null || text.isBlank()) throw new IOException(str(R.string.err_repo_lyrics_empty));
         LyricsEntity previous = dao.getLyrics(track.id);
         if (previous != null && "local".equals(previous.origin) &&
                 !previous.rawText.equals(text)) {
@@ -756,36 +806,17 @@ public final class LibraryRepository {
         return new SyncedLyricsResult(true, false, lyrics);
     }
 
-    void deleteRegion(String regionId, Callback<String> callback) {
-        worker.execute(() -> {
-            try {
-                dao.deleteRegion(regionId);
-                main.post(() -> callback.onResult(regionId));
-            } catch (Exception error) {
-                postError(callback, error);
-            }
-        });
-    }
-
     void savePracticeState(TrackEntity track, long positionFrames,
                            double semitones, double speed, boolean loopEnabled,
                            long loopStart, long loopEnd, long leadFrames,
-                           long gapMs, int rounds, String regionId) {
-        savePracticeState(track, positionFrames, semitones, speed, loopEnabled,
-                loopStart, loopEnd, leadFrames, gapMs, rounds, 0.0, regionId);
-    }
-
-    void savePracticeState(TrackEntity track, long positionFrames,
-                           double semitones, double speed, boolean loopEnabled,
-                           long loopStart, long loopEnd, long leadFrames,
-                           long gapMs, int rounds, double accompanimentMix, String regionId) {
+                           long gapMs, int rounds, double accompanimentMix, boolean vocalSolo) {
         if (track == null) return;
         double clampedMix = Double.isFinite(accompanimentMix)
                 ? Math.max(0.0, Math.min(1.0, accompanimentMix)) : 0.0;
         PracticeStateEntity state = new PracticeStateEntity(
-                1, track.id, regionId, positionFrames, semitones, speed,
+                1, track.id, positionFrames, semitones, speed,
                 loopEnabled, loopStart, loopEnd, leadFrames, gapMs, rounds,
-                clampedMix, System.currentTimeMillis());
+                clampedMix, vocalSolo, System.currentTimeMillis());
         worker.execute(() -> database.runInTransaction(() -> {
             dao.putTrackPractice(TrackPracticeEntity.from(state));
             PracticeStateEntity active = dao.getPracticeState();
@@ -797,7 +828,7 @@ public final class LibraryRepository {
                            Callback<TrackDefaultsEntity> callback) {
         worker.execute(() -> {
             try {
-                if (track == null) throw new IOException("曲目不存在");
+                if (track == null) throw new IOException(str(R.string.err_repo_track_missing));
                 TrackDefaultsEntity defaults = new TrackDefaultsEntity(
                         track.id, semitones, speed, System.currentTimeMillis());
                 dao.putTrackDefaults(defaults);
@@ -813,7 +844,7 @@ public final class LibraryRepository {
         File file = new File(context.getFilesDir(), track.relativePath);
         String path = file.getCanonicalPath();
         if (!path.startsWith(root + File.separator))
-            throw new IOException("曲库路径无效");
+            throw new IOException(str(R.string.err_repo_invalid_library_path));
         return file;
     }
 
@@ -858,7 +889,7 @@ public final class LibraryRepository {
 
     private AudioDecoder.Result prepareOriginal(TrackEntity track) throws IOException {
         File source = fileFor(track);
-        if (!source.isFile()) throw new IOException("曲目文件不存在");
+        if (!source.isFile()) throw new IOException(str(R.string.err_repo_track_file_missing));
         return AudioDecoder.prepare(source, new File(context.getFilesDir(), "decoded-cache"),
                 track.contentSha256);
     }
@@ -880,7 +911,7 @@ public final class LibraryRepository {
             if (!cached.isEmpty()) return cached;
         }
         String hash = sha256(file);
-        if (!stamp.equals(file.length() + ":" + file.lastModified())) throw new IOException("计算哈希期间文件发生变化");
+        if (!stamp.equals(file.length() + ":" + file.lastModified())) throw new IOException(str(R.string.err_repo_file_changed_hash));
         cache.edit().putString(key + ".stamp", stamp).putString(key + ".hash", hash).apply();
         return hash;
     }
@@ -895,26 +926,69 @@ public final class LibraryRepository {
             if (!cached.isEmpty()) return cached;
         }
         String hash = flacAudioIdentity(file);
-        if (!stamp.equals(file.length() + ":" + file.lastModified())) throw new IOException("计算哈希期间原曲发生变化");
+        if (!stamp.equals(file.length() + ":" + file.lastModified())) throw new IOException(str(R.string.err_repo_orig_changed_hash));
         cache.edit().putString(track.id + ".audio-stamp", stamp).putString(track.id + ".audio-hash", hash).apply();
         return hash;
+    }
+
+    static File accompanimentModelFile(Context context, String trackId) {
+        return new File(accompanimentFile(context, trackId).getPath() + ".model");
+    }
+
+    private static void writeAtomicUtf8(File target, String content) throws IOException {
+        File parent = target.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) {
+            throw new IOException(LocaleUtil.appStr(R.string.err_repo_create_state_dir, "Unable to create state directory"));
+        }
+        File staging = new File(target.getPath() + ".part");
+        try {
+            Files.write(staging.toPath(), content.getBytes(StandardCharsets.UTF_8));
+            try {
+                android.system.Os.rename(staging.getPath(), target.getPath());
+            } catch (android.system.ErrnoException ignored) {
+                Files.move(staging.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            if (staging.isFile() && !staging.delete()) staging.deleteOnExit();
+        }
+    }
+
+    private static String readUtf8IfPresent(File file) {
+        if (file == null || !file.isFile()) return "";
+        try {
+            return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).trim();
+        } catch (IOException ignored) {
+            return "";
+        }
+    }
+
+    private static void deleteModelMetadata(Context context, String trackId) {
+        File modelFile = accompanimentModelFile(context, trackId);
+        File staging = new File(modelFile.getPath() + ".part");
+        if (modelFile.isFile() && !modelFile.delete()) modelFile.deleteOnExit();
+        if (staging.isFile() && !staging.delete()) staging.deleteOnExit();
+        context.getSharedPreferences("accompaniment-models", Context.MODE_PRIVATE).edit().remove(trackId).commit();
     }
 
     String accompanimentModel(TrackEntity track) {
         File file = accompanimentFile(context, track.id);
         String embedded = AccompanimentModel.read(file);
         if (!"unknown".equals(embedded)) return embedded;
+        if (!file.isFile()) return "unknown";
+        String stamp = file.length() + ":" + file.lastModified();
+        if (stamp.equals(readUtf8IfPresent(accompanimentModelFile(context, track.id)))) {
+            return "ht-demucs";
+        }
         String stored = context.getSharedPreferences("accompaniment-models", Context.MODE_PRIVATE)
                 .getString(track.id, "");
-        String stamp = file.length() + ":" + file.lastModified();
-        return file.isFile() && stored.equals(stamp) ? "ht-demucs" : "unknown";
+        return stored.equals(stamp) ? "ht-demucs" : "unknown";
     }
 
     File generationFile(TrackEntity track) throws IOException {
         File destination = accompanimentFile(context, track.id);
         File directory = destination.getParentFile();
         if (directory == null || (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory()))
-            throw new IOException("无法创建伴奏目录");
+            throw new IOException(str(R.string.err_repo_create_accomp_dir));
         return new File(directory, destination.getName() + ".part");
     }
 
@@ -932,8 +1006,12 @@ public final class LibraryRepository {
             File destination = accompanimentFile(context, track.id);
             if (!destination.isFile()) {
                 move(staging, destination);
-                context.getSharedPreferences("accompaniment-models", Context.MODE_PRIVATE).edit()
-                        .putString(track.id, destination.length() + ":" + destination.lastModified()).commit();
+                try {
+                    writeAtomicUtf8(accompanimentModelFile(context, track.id),
+                            destination.length() + ":" + destination.lastModified());
+                } catch (IOException error) {
+                    throw new java.io.UncheckedIOException(error);
+                }
             }
             return true;
         });
@@ -952,7 +1030,7 @@ public final class LibraryRepository {
         File destination = accompanimentFile(context, track.id);
         File directory = destination.getParentFile();
         if (directory == null || (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory()))
-            throw new IOException("无法创建伴奏目录");
+            throw new IOException(str(R.string.err_repo_create_accomp_dir));
         File staging = File.createTempFile("computer-", ".part", directory);
         try {
             try (InputStream source = new FileInputStream(incoming);
@@ -962,24 +1040,24 @@ public final class LibraryRepository {
                 while ((bytes = source.read(buffer)) != -1) target.write(buffer, 0, bytes);
                 target.getFD().sync();
             }
-            if (!"flac".equals(AudioDecoder.sniffFormat(staging))) throw new IOException("伴奏必须是 FLAC 文件");
+            if (!"flac".equals(AudioDecoder.sniffFormat(staging))) throw new IOException(str(R.string.err_repo_accomp_must_be_flac));
             try {
                 NativeEngine.validateAccompaniment(staging.getAbsolutePath(), original.sampleRate,
                         original.channels, original.durationFrames);
             } catch (RuntimeException invalid) {
-                throw new IOException("伴奏损坏，或采样率、声道、总帧数与原曲不一致", invalid);
+                throw new IOException(str(R.string.err_repo_accomp_mismatch), invalid);
             }
             database.runInTransaction(() -> {
                 TrackEntity current = dao.getTrack(track.id);
                 if (current == null || !current.contentSha256.equals(track.contentSha256))
-                    throw new IllegalStateException("歌曲已被删除或更改");
+                    throw new IllegalStateException(str(R.string.err_repo_song_changed));
                 if (fillOnly && destination.isFile()) {
                     if (sha256(staging).equals(sha256(destination))) return null;
-                    throw new IOException("手机已有伴奏");
+                    throw new IOException(str(R.string.err_repo_phone_has_accomp));
                 }
                 if (AccompanimentModel.KIM.equals(AccompanimentModel.read(staging)) &&
                         AccompanimentModel.KIM.equals(AccompanimentModel.read(destination))) return null;
-                context.getSharedPreferences("accompaniment-models", Context.MODE_PRIVATE).edit().remove(track.id).commit();
+                deleteModelMetadata(context, track.id);
                 try {
                     Files.move(staging.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE,
                             StandardCopyOption.REPLACE_EXISTING);
@@ -1001,7 +1079,7 @@ public final class LibraryRepository {
     }
 
     private void deleteAccompaniment(TrackEntity track) {
-        context.getSharedPreferences("accompaniment-models", Context.MODE_PRIVATE).edit().remove(track.id).commit();
+        deleteModelMetadata(context, track.id);
         File file = accompanimentFile(context, track.id);
         File staging = new File(file.getPath() + ".part");
         if (file.isFile() && !file.delete()) file.deleteOnExit();
@@ -1039,8 +1117,8 @@ public final class LibraryRepository {
     }
 
     private LyricsEntity storeLyrics(TrackEntity track, String text) throws IOException {
-        if (track == null) throw new IOException("曲目不存在");
-        if (text == null || text.isBlank()) throw new IOException("歌词为空");
+        if (track == null) throw new IOException(str(R.string.err_repo_track_missing));
+        if (text == null || text.isBlank()) throw new IOException(str(R.string.err_repo_lyrics_empty));
         List<LrcParser.Line> parsed = LrcParser.parse(text);
         LyricsEntity previous = dao.getLyrics(track.id);
         long revision = previous == null ? 1 : previous.revision + 1;
@@ -1054,27 +1132,91 @@ public final class LibraryRepository {
 
     private String readText(Uri uri) throws IOException {
         try (InputStream input = context.getContentResolver().openInputStream(uri)) {
-            if (input == null) throw new IOException("无法读取歌词");
+            if (input == null) throw new IOException(str(R.string.err_repo_read_lyrics_failed));
             byte[] data = readLimited(input, MAX_LYRICS_BYTES);
-            try {
-                return StandardCharsets.UTF_8.newDecoder()
-                        .onMalformedInput(CodingErrorAction.REPORT)
-                        .onUnmappableCharacter(CodingErrorAction.REPORT)
-                        .decode(ByteBuffer.wrap(data)).toString();
-            } catch (CharacterCodingException notUtf8) {
-                return Charset.forName("GB18030").decode(ByteBuffer.wrap(data)).toString();
-            }
+            return decodeLyricsBytes(data);
         }
     }
 
-    private static byte[] readLimited(InputStream input, long limit) throws IOException {
+    static String decodeLyricsBytes(byte[] data) {
+        if (data.length >= 2 && (data[0] & 0xff) == 0xfe && (data[1] & 0xff) == 0xff) {
+            return new String(data, 2, data.length - 2, StandardCharsets.UTF_16BE);
+        }
+        if (data.length >= 2 && (data[0] & 0xff) == 0xff && (data[1] & 0xff) == 0xfe) {
+            return new String(data, 2, data.length - 2, StandardCharsets.UTF_16LE);
+        }
+        if (data.length >= 3 && (data[0] & 0xff) == 0xef && (data[1] & 0xff) == 0xbb && (data[2] & 0xff) == 0xbf) {
+            return new String(data, 3, data.length - 3, StandardCharsets.UTF_8);
+        }
+        try {
+            String utf8 = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(data)).toString();
+            if (!utf8.contains("\u0000")) return utf8;
+        } catch (CharacterCodingException ignored) {
+        }
+        if (data.length >= 2 && (data.length & 1) == 0) {
+            int evenZeros = 0, oddZeros = 0;
+            int limit = Math.min(data.length, 128);
+            for (int i = 0; i < limit; i++) {
+                if (data[i] == 0) {
+                    if ((i & 1) == 0) evenZeros++;
+                    else oddZeros++;
+                }
+            }
+            if (evenZeros + oddZeros > 0) {
+                return new String(data, evenZeros > oddZeros ? StandardCharsets.UTF_16BE : StandardCharsets.UTF_16LE);
+            }
+        }
+        String strictSjis = null;
+        String strictGb = null;
+        try {
+            strictSjis = Charset.forName("Shift_JIS").newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(data)).toString();
+        } catch (Exception ignored) {
+        }
+        try {
+            strictGb = Charset.forName("GB18030").newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(data)).toString();
+        } catch (Exception ignored) {
+        }
+        if (strictSjis != null && strictGb == null) return strictSjis;
+        if (strictGb != null && strictSjis == null) return strictGb;
+        if (strictSjis != null) {
+            int sjisKana = countKana(strictSjis);
+            int gbKana = countKana(strictGb);
+            if ((JapaneseDetector.isJapaneseLyrics(strictSjis) && !JapaneseDetector.isJapaneseLyrics(strictGb))
+                    || (sjisKana >= 4 && sjisKana > gbKana * 2)) {
+                return strictSjis;
+            }
+            return strictGb;
+        }
+        return Charset.forName("GB18030").decode(ByteBuffer.wrap(data)).toString();
+    }
+
+    private static int countKana(String text) {
+        int count = 0;
+        for (int i = 0; i < text.length(); ) {
+            int cp = text.codePointAt(i);
+            i += Character.charCount(cp);
+            if (JapaneseDetector.isKana(cp)) count++;
+        }
+        return count;
+    }
+
+    private byte[] readLimited(InputStream input, long limit) throws IOException {
         java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
         byte[] buffer = new byte[8192];
         long total = 0;
         int count;
         while ((count = input.read(buffer)) != -1) {
             total += count;
-            if (total > limit) throw new IOException("歌词文件过大");
+            if (total > limit) throw new IOException(str(R.string.err_repo_lyrics_too_large));
             output.write(buffer, 0, count);
         }
         return output.toByteArray();
@@ -1098,7 +1240,7 @@ public final class LibraryRepository {
         return stored == null ? track : stored;
     }
 
-    private ImportedAudio copyAndValidate(Uri uri, File temporary) throws Exception {
+    private ImportedAudio copyAndValidate(Uri uri, File temporary, boolean allowNcm) throws Exception {
         MessageDigest digest;
         try {
             digest = MessageDigest.getInstance("SHA-256");
@@ -1106,20 +1248,44 @@ public final class LibraryRepository {
             throw new IllegalStateException(impossible);
         }
         long total = 0;
+        byte[] prefix = new byte[8];
+        int prefixRead = 0;
+        boolean ncmContainer = false;
         try (InputStream input = context.getContentResolver().openInputStream(uri);
              FileOutputStream output = new FileOutputStream(temporary)) {
-            if (input == null) throw new IOException("无法读取文件");
+            if (input == null) throw new IOException(str(R.string.err_repo_read_file_failed));
             byte[] buffer = new byte[65536];
             int count;
             while ((count = input.read(buffer)) != -1) {
+                if (prefixRead < 8) {
+                    int take = Math.min(8 - prefixRead, count);
+                    System.arraycopy(buffer, 0, prefix, prefixRead, take);
+                    prefixRead += take;
+                    if (prefixRead == 8 && allowNcm) {
+                        ncmContainer = java.util.Arrays.equals(
+                                prefix, "CTENFDAM".getBytes(StandardCharsets.US_ASCII));
+                    }
+                }
                 total += count;
-                if (total > MAX_BYTES) throw new IOException("文件超过 100 MiB");
+                long limit = ncmContainer ? MAX_BYTES + 16L * 1024 * 1024 : MAX_BYTES;
+                if (total > limit) throw new IOException(str(R.string.err_repo_file_exceeds_100mb));
                 digest.update(buffer, 0, count);
                 output.write(buffer, 0, count);
             }
             output.getFD().sync();
         }
         String hash = toHex(digest.digest());
+        if (allowNcm && NcmDecoder.hasMagic(temporary)) {
+            File decodedTemp = new File(temporary.getParentFile(), "ncm-" + UUID.randomUUID() + ".decoded");
+            try {
+                NcmDecoder.decode(temporary, decodedTemp);
+                Files.move(decodedTemp.toPath(), temporary.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                if (decodedTemp.exists() && !decodedTemp.delete()) decodedTemp.deleteOnExit();
+            }
+            hash = sha256(temporary);
+            total = temporary.length();
+        }
         File cache = new File(context.getFilesDir(), "decoded-cache");
         AudioDecoder.Result decoded = AudioDecoder.prepare(temporary, cache, hash);
         return new ImportedAudio(hash, total, decoded.format,
@@ -1164,7 +1330,7 @@ public final class LibraryRepository {
     }
 
     private static String titleFrom(String displayName) {
-        if (displayName == null || displayName.isBlank()) return "未命名曲目";
+        if (displayName == null || displayName.isBlank()) return LocaleUtil.appStr(R.string.track_untitled, "Untitled track");
         int dot = displayName.lastIndexOf('.');
         return dot > 0 ? displayName.substring(0, dot) : displayName;
     }
@@ -1176,7 +1342,7 @@ public final class LibraryRepository {
         double semitones = defaults == null ? 0 : defaults.semitones;
         double speed = defaults == null ? 1 : defaults.speed;
         return new PracticeStateEntity(
-                1, track.id, null, 0, semitones, speed,
+                1, track.id, 0, semitones, speed,
                 false, 0, 0, 0, 0, 0, System.currentTimeMillis());
     }
 
@@ -1206,17 +1372,19 @@ public final class LibraryRepository {
             byte[] marker = new byte[4];
             if (input.read(marker) != 4 || marker[0] != 'f' || marker[1] != 'L' ||
                     marker[2] != 'a' || marker[3] != 'C')
-                throw new IOException("不是有效 FLAC");
+                throw new IOException(LocaleUtil.appStr(R.string.err_repo_invalid_flac, "Invalid FLAC file"));
             byte[] header = new byte[4];
             while (true) {
-                if (input.read(header) != 4) throw new IOException("FLAC 元数据被截断");
+                if (input.read(header) != 4)
+                    throw new IOException(LocaleUtil.appStr(R.string.err_repo_flac_truncated, "FLAC metadata truncated"));
                 boolean last = (header[0] & 0x80) != 0;
                 int length = (header[1] & 0xff) << 16 |
                         (header[2] & 0xff) << 8 | (header[3] & 0xff);
                 long skipped = 0;
                 while (skipped < length) {
                     long changed = input.skip(length - skipped);
-                    if (changed <= 0) throw new IOException("FLAC 元数据读取失败");
+                    if (changed <= 0)
+                        throw new IOException(LocaleUtil.appStr(R.string.err_repo_flac_metadata_read, "Failed to read FLAC metadata"));
                     skipped += changed;
                 }
                 if (last) break;
@@ -1267,11 +1435,14 @@ public final class LibraryRepository {
             Collections.reverse(tracks);
             Map<String, TrackEntity> seen = new HashMap<>();
             for (TrackEntity track : tracks) {
-                String identity = "flac".equals(track.format)
-                        ? flacAudioIdentity(fileFor(track))
-                        : track.contentSha256;
-                TrackEntity canonical = seen.putIfAbsent(identity, track);
-                if (canonical != null) mergeDuplicate(canonical, track);
+                try {
+                    String identity = "flac".equals(track.format)
+                            ? currentFlacAudioHash(track)
+                            : track.contentSha256;
+                    TrackEntity canonical = seen.putIfAbsent(identity, track);
+                    if (canonical != null) mergeDuplicate(canonical, track);
+                } catch (Exception ignored) {
+                }
             }
         } catch (Exception ignored) {
             // Deduplication is maintenance; a damaged malformed file must not hide
@@ -1284,12 +1455,6 @@ public final class LibraryRepository {
         if (canonical.id.equals(duplicate.id)) return;
         File duplicateFile = fileFor(duplicate);
         boolean merged = database.runInTransaction(() -> {
-            for (PracticeRegionEntity region : dao.getRegions(duplicate.id)) {
-                region.trackId = canonical.id;
-                region.updatedAt = Math.max(
-                        region.updatedAt, System.currentTimeMillis());
-                dao.putRegion(region);
-            }
             PracticeStateEntity state = dao.getPracticeState();
             if (state != null && duplicate.id.equals(state.trackId)) {
                 state.trackId = canonical.id;
@@ -1344,7 +1509,7 @@ public final class LibraryRepository {
         if (isAccompanimentName(name)) return false;
         return lower.endsWith(".flac") || lower.endsWith(".mp3") ||
                 lower.endsWith(".m4a") || lower.endsWith(".aac") ||
-                lower.endsWith(".wav");
+                lower.endsWith(".wav") || lower.endsWith(".ncm");
     }
 
     static boolean isAccompanimentName(String name) {

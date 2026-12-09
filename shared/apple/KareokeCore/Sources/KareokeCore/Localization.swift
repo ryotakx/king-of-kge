@@ -3,18 +3,18 @@ import Observation
 
 @MainActor
 @Observable
-final class AppLanguage {
-    static let shared = AppLanguage()
-    nonisolated static let storageKey = "app-language"
+public final class AppLanguage {
+    public static let shared = AppLanguage()
+    nonisolated public static let storageKey = "app-language"
 
-    var code: String {
+    public var code: String {
         didSet {
             guard code == "zh-Hans" || code == "en" else { return }
             UserDefaults.standard.set(code, forKey: Self.storageKey)
         }
     }
 
-    var isEnglish: Bool { code == "en" }
+    public var isEnglish: Bool { code == "en" }
 
     private init() {
         if let saved = UserDefaults.standard.string(forKey: Self.storageKey),
@@ -26,7 +26,7 @@ final class AppLanguage {
         }
     }
 
-    var bundle: Bundle {
+    public var bundle: Bundle {
         let currentCode = code
         if let path = Bundle.main.path(forResource: currentCode, ofType: "lproj"),
            let localized = Bundle(path: path) {
@@ -35,20 +35,20 @@ final class AppLanguage {
         return .main
     }
 
-    func string(_ key: String) -> String {
+    public func string(_ key: String) -> String {
         bundle.localizedString(forKey: key, value: key, table: nil)
     }
 
-    func format(_ key: String, _ args: [CVarArg]) -> String {
+    public func format(_ key: String, _ args: [CVarArg]) -> String {
         String(format: string(key), locale: Locale(identifier: code), arguments: args)
     }
 }
 
-@MainActor func L(_ key: String) -> String {
+@MainActor public func L(_ key: String) -> String {
     AppLanguage.shared.string(key)
 }
 
-@MainActor func L(_ key: String, _ args: CVarArg...) -> String {
+@MainActor public func L(_ key: String, _ args: CVarArg...) -> String {
     AppLanguage.shared.format(key, args)
 }
 
@@ -61,11 +61,16 @@ private func resolveLanguageCode() -> String {
     return preferred.lowercased().hasPrefix("en") ? "en" : "zh-Hans"
 }
 
-func LBG(_ key: String) -> String {
+public func LBG(_ key: String) -> String {
     let code = resolveLanguageCode()
     if let path = Bundle.main.path(forResource: code, ofType: "lproj"),
        let localized = Bundle(path: path) {
         return localized.localizedString(forKey: key, value: key, table: nil)
     }
     return Bundle.main.localizedString(forKey: key, value: key, table: nil)
+}
+
+public func LBG(_ key: String, _ args: CVarArg...) -> String {
+    let code = resolveLanguageCode()
+    return String(format: LBG(key), locale: Locale(identifier: code), arguments: args)
 }

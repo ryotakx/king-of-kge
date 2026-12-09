@@ -20,6 +20,8 @@
 /macos/DerivedData/
 /ios/.build/
 /ios/DerivedData/
+/shared/apple/KareokeCore/.build/
+/shared/apple/KareokeCore/.swiftpm/
 xcuserdata/
 *.xcuserstate
 *.xcarchive/

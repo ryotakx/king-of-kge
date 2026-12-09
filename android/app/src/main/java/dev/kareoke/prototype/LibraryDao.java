@@ -55,21 +55,15 @@ public interface LibraryDao {
             "updated_at = :updatedAt WHERE track_id = :trackId")
     int updateLyricsOffset(String trackId, long offsetMs, long updatedAt);
 
+    @Query("DELETE FROM lyrics WHERE track_id = :trackId")
+    void deleteLyrics(String trackId);
+
     @Query("SELECT * FROM sync_links WHERE source_instance_id = :instanceId " +
             "AND source_id = :sourceId LIMIT 1")
     SyncLinkEntity getSyncLink(String instanceId, String sourceId);
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     void putSyncLink(SyncLinkEntity link);
-
-    @Query("SELECT * FROM practice_regions WHERE track_id = :trackId ORDER BY updated_at DESC")
-    List<PracticeRegionEntity> getRegions(String trackId);
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    void putRegion(PracticeRegionEntity region);
-
-    @Query("DELETE FROM practice_regions WHERE id = :regionId")
-    void deleteRegion(String regionId);
 
     @Query("SELECT * FROM sync_links WHERE track_id = :trackId LIMIT 1")
     SyncLinkEntity getSyncLinkByTrack(String trackId);

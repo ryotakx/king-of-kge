@@ -47,7 +47,7 @@ public final class TrackMetadataParser {
     public static Parsed parseFilename(String displayName) {
         String stripped = normalizeText(stripAudioExtension(displayName));
         if (stripped.isEmpty()) {
-            return new Parsed("未命名曲目", null);
+            return new Parsed(LocaleUtil.appStr(R.string.track_untitled, "Untitled track"), null);
         }
         return splitArtistAndTitle(stripped);
     }

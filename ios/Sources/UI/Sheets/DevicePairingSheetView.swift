@@ -1,4 +1,5 @@
 import AVFoundation
+import KareokeCore
 import SwiftUI
 import UIKit
 
