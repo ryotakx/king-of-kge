@@ -137,6 +137,13 @@ public final class LyricsAdapter extends RecyclerView.Adapter<LyricsAdapter.Hold
         onBindViewHolder(h, position);
     }
 
+    /** Returns true when a recycled or freshly bound row must rebuild its background and loop-bar drawables. */
+    public static boolean needsBackgroundRebind(int cachedSelectionState, boolean inSelection,
+                                                ThemePalette cachedPalette, ThemePalette currentPalette) {
+        int targetState = inSelection ? 1 : 0;
+        return cachedSelectionState != targetState || cachedPalette != currentPalette;
+    }
+
     @Override public void onBindViewHolder(@NonNull Holder h, int position) {
         if (palette == null) return;
         Context ctx = h.row.getContext();
@@ -148,6 +155,8 @@ public final class LyricsAdapter extends RecyclerView.Adapter<LyricsAdapter.Hold
             h.text.setScaleY(1f);
             h.loopBar.setVisibility(View.INVISIBLE);
             h.row.setBackground(null);
+            h.cachedSelectionState = -1;
+            h.cachedPalette = null;
             h.text.setText(RomajiTextHelper.formatLine(ctx, plainLines.get(position),
                     romajiAssets, showRomaji, palette.inkSecondary));
             h.text.setTextSize(17);
@@ -167,9 +176,9 @@ public final class LyricsAdapter extends RecyclerView.Adapter<LyricsAdapter.Hold
                 && line.timeMs >= activeLoopStartMs - 150
                 && line.timeMs < activeLoopEndMs - 80;
 
-        if (h.cachedSelection != inSelection || h.cachedPalettePrimary != palette.primary) {
-            h.cachedSelection = inSelection;
-            h.cachedPalettePrimary = palette.primary;
+        if (needsBackgroundRebind(h.cachedSelectionState, inSelection, h.cachedPalette, palette)) {
+            h.cachedSelectionState = inSelection ? 1 : 0;
+            h.cachedPalette = palette;
             h.row.setBackground(UiUtil.rippleRounded(
                     ctx, inSelection ? palette.surfaceAccentTint : 0x00000000, palette.ripple, 14f));
             h.loopBar.setBackground(UiUtil.rounded(ctx, palette.primary, 2f));
@@ -224,8 +233,8 @@ public final class LyricsAdapter extends RecyclerView.Adapter<LyricsAdapter.Hold
         final LinearLayout row;
         final View loopBar;
         final TextView text;
-        Boolean cachedSelection;
-        int cachedPalettePrimary;
+        int cachedSelectionState = -1;
+        ThemePalette cachedPalette;
 
         Holder(@NonNull LinearLayout row) {
             super(row);
