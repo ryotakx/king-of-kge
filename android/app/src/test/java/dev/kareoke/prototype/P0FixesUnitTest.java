@@ -7,6 +7,8 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import dev.kareoke.prototype.ui.ThemePalette;
+import dev.kareoke.prototype.ui.practice.LyricsAdapter;
 import dev.kareoke.prototype.ui.practice.VocalMixHelper;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -200,5 +202,26 @@ public final class P0FixesUnitTest {
             if (files != null) for (File f : files) f.delete();
             dir.delete();
         }
+    }
+
+    @Test
+    public void lyricsAdapterNeedsBackgroundRebindHandlesInitialUnsetStateAndThemeChanges() {
+        ThemePalette forestLight = ThemePalette.resolve(AppTheme.FOREST, false);
+        ThemePalette forestDark = ThemePalette.resolve(AppTheme.FOREST, true);
+        ThemePalette oceanLight = ThemePalette.resolve(AppTheme.OCEAN, false);
+
+        // Fresh ViewHolder (-1, null) must trigger rebind without unboxing null
+        assertTrue(LyricsAdapter.needsBackgroundRebind(-1, false, null, forestLight));
+        assertTrue(LyricsAdapter.needsBackgroundRebind(-1, true, null, forestLight));
+
+        // Same selection state and palette must skip rebind
+        assertFalse(LyricsAdapter.needsBackgroundRebind(0, false, forestLight, forestLight));
+        assertFalse(LyricsAdapter.needsBackgroundRebind(1, true, forestDark, forestDark));
+
+        // Selection change or theme/night-mode change must trigger rebind
+        assertTrue(LyricsAdapter.needsBackgroundRebind(0, true, forestLight, forestLight));
+        assertTrue(LyricsAdapter.needsBackgroundRebind(1, false, forestLight, forestLight));
+        assertTrue(LyricsAdapter.needsBackgroundRebind(0, false, forestLight, forestDark));
+        assertTrue(LyricsAdapter.needsBackgroundRebind(0, false, forestLight, oceanLight));
     }
 }

@@ -1044,22 +1044,21 @@ public final class PracticeViewController {
                 context, enabled ? palette.primary : palette.surfaceVariant, palette.ripple, 26f));
     }
 
-    private Boolean lastPitchSpeedChanged;
+    private int lastPitchSpeedState = -1;
+    private ThemePalette lastPitchPalette;
 
     private void stylePitchSpeedPill() {
         if (palette == null) return;
         boolean changed = snapshot != null && (Math.rint(snapshot.semitones) != 0
                 || Math.abs(snapshot.speed - 1.0) >= 0.005);
-        if (lastPitchSpeedChanged != null && lastPitchSpeedChanged == changed
-                && lastPitchPalettePrimary == palette.primary) return;
-        lastPitchSpeedChanged = changed;
-        lastPitchPalettePrimary = palette.primary;
+        int nextState = changed ? 1 : 0;
+        if (lastPitchSpeedState == nextState && lastPitchPalette == palette) return;
+        lastPitchSpeedState = nextState;
+        lastPitchPalette = palette;
         pitchSpeedPill.setTextColor(changed ? palette.primary : palette.ink);
         pitchSpeedPill.setBackground(UiUtil.rippleRounded(
                 context, changed ? palette.surfaceAccentTint : palette.surfaceVariant, palette.ripple, 20f));
     }
-
-    private int lastPitchPalettePrimary = 0;
 
     private boolean lastRomajiShown = true;
 
