@@ -10,37 +10,55 @@ struct SettingsTabView: View {
 
     @State private var language = AppLanguage.shared
     @State private var showUpdateSheet = false
+    @State private var confirmDeleteModel = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(L("settings.title"))
-                    .font(.system(size: 28, weight: .bold))
-                    .foregroundStyle(palette.ink)
-                    .padding(.leading, 4)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(L("settings.title"))
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundStyle(palette.ink)
+                        .padding(.leading, 4)
 
-                appearanceCard
-                accompanimentCard
-                devicePairingCard
-                storageCard
-                languageCard
-                updateCard
+                    appearanceCard
+                    accompanimentCard
+                        .id("accompaniment-model-card")
+                    devicePairingCard
+                    storageCard
+                    languageCard
+                    updateCard
 
-                Text(L("settings.version", L("app.name"), AppUpdater.currentVersion))
-                    .font(.system(size: 12))
-                    .foregroundStyle(palette.muted)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 2)
-                    .padding(.bottom, 8)
+                    Text(L("settings.version", L("app.name"), AppUpdater.currentVersion))
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 2)
+                        .padding(.bottom, 8)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+                .padding(.bottom, bottomInset)
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 12)
-            .padding(.bottom, bottomInset)
+            .scrollIndicators(.hidden)
+            .background(palette.bg)
+            .onChange(of: app.scrollToModelSectionTrigger) { _, _ in
+                withAnimation {
+                    proxy.scrollTo("accompaniment-model-card", anchor: .top)
+                }
+            }
         }
-        .scrollIndicators(.hidden)
-        .background(palette.bg)
         .sheet(isPresented: $showUpdateSheet) {
             UpdateSheetView(app: app, palette: palette)
+        }
+        .alert(L("model.delete.title"), isPresented: $confirmDeleteModel) {
+            Button(L("common.cancel"), role: .cancel) {}
+            Button(L("common.delete"), role: .destructive) {
+                app.deleteLocalModel(.htDemucs)
+                app.showToast(L("model.toast.deleted"))
+            }
+        } message: {
+            Text(L("model.delete.message"))
         }
     }
 
@@ -112,11 +130,90 @@ struct SettingsTabView: View {
         let completed = app.songs.filter { $0.accompaniment != nil }.count
         let activeSong = app.generating.flatMap { id in app.songs.first { $0.id == id } }
         let percent = Int((app.generationProgress * 100.0).rounded())
+        let modelState = app.modelManager.state(for: .htDemucs)
+        let modelReady = app.modelManager.hasAnyReadyModel
 
         return MorandiCard(palette: palette) {
             Text(L("settings.accompaniment"))
                 .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(palette.ink)
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(L("model.ht.title"))
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(palette.ink)
+                    Spacer()
+                    Text(modelStatusLabel(for: modelState))
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(modelState.isReady || modelState.isBusy ? palette.primary : palette.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(
+                            modelState.isReady || modelState.isBusy ? palette.tint : palette.surface,
+                            in: Capsule()
+                        )
+                }
+
+                switch modelState {
+                case .downloading(let progress, let written, let expected):
+                    let writtenStr = formatBytes(written)
+                    Text(expected > 0
+                         ? L("model.download.bytes_progress", writtenStr, formatBytes(expected))
+                         : L("model.download.bytes_only", writtenStr))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(palette.secondary)
+                    ProgressView(value: progress)
+                        .tint(palette.primary)
+                        .background(palette.surface)
+                    Button(L("model.action.cancel")) {
+                        Haptics.tick()
+                        app.modelManager.cancelDownload(.htDemucs)
+                    }
+                    .buttonStyle(TonalCapsuleButtonStyle(palette: palette, variant: .neutral, height: 38, fontSize: 13.5, fullWidth: true))
+                case .verifying:
+                    Text(L("model.desc.verifying"))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(palette.secondary)
+                    ProgressView()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button(L("model.action.cancel")) {
+                        Haptics.tick()
+                        app.modelManager.cancelDownload(.htDemucs)
+                    }
+                    .buttonStyle(TonalCapsuleButtonStyle(palette: palette, variant: .neutral, height: 38, fontSize: 13.5, fullWidth: true))
+                case .ready:
+                    Text(L("model.ht.desc"))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(palette.secondary)
+                    Button(L("model.action.delete")) {
+                        Haptics.tick()
+                        confirmDeleteModel = true
+                    }
+                    .buttonStyle(TonalCapsuleButtonStyle(palette: palette, variant: .neutral, height: 38, fontSize: 13.5, fullWidth: true))
+                case .failed(let message):
+                    Text(message)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(palette.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(L("model.action.download_ht")) {
+                        Haptics.tick()
+                        app.modelManager.download(.htDemucs)
+                    }
+                    .buttonStyle(TonalCapsuleButtonStyle(palette: palette, variant: .prominent, height: 38, fontSize: 13.5, fullWidth: true))
+                case .notDownloaded:
+                    Text(L("model.ht.desc"))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(palette.secondary)
+                    Button(L("model.action.download_ht")) {
+                        Haptics.tick()
+                        app.modelManager.download(.htDemucs)
+                    }
+                    .buttonStyle(TonalCapsuleButtonStyle(palette: palette, variant: .prominent, height: 38, fontSize: 13.5, fullWidth: true))
+                }
+            }
+            .padding(14)
+            .background(palette.surfaceVariant, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
             HStack {
                 Text(L("settings.auto_accompaniment"))
@@ -125,12 +222,13 @@ struct SettingsTabView: View {
                 Spacer(minLength: 12)
                 MorandiToggle(
                     isOn: Binding(
-                        get: { app.autoGenerate },
+                        get: { modelReady && app.autoGenerate },
                         set: { app.setAutoGenerate($0) }
                     ),
                     palette: palette,
                     accessibilityLabel: L("settings.auto_accompaniment")
                 )
+                .opacity(modelReady ? 1 : 0.6)
             }
 
             Text(L("accompaniment.total", completed, total))
@@ -161,6 +259,19 @@ struct SettingsTabView: View {
                     .font(.system(size: 13.5))
                     .foregroundStyle(palette.secondary)
             }
+        }
+    }
+
+    private func modelStatusLabel(for state: ModelDownloadState) -> String {
+        switch state {
+        case .notDownloaded, .failed:
+            return L("model.status.missing")
+        case .downloading(let progress, _, _):
+            return L("model.status.downloading_pct", min(100, max(0, Int((progress * 100.0).rounded()))))
+        case .verifying:
+            return L("model.status.verifying")
+        case .ready(let bytes):
+            return L("model.status.ready_size", formatBytes(max(1, bytes)))
         }
     }
 

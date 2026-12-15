@@ -1,4 +1,5 @@
 import CoreFoundation
+import CryptoKit
 import Foundation
 import SQLite3
 import XCTest
@@ -147,5 +148,101 @@ final class KareokeCoreTests: XCTestCase {
         let s4 = VocalMixHelper.nextCycleState(vocalPercent: s3.vocalPercent, vocalSolo: s3.vocalSolo, rememberedHalfMic: 30)
         XCTAssertEqual(s4.vocalPercent, 100)
         XCTAssertFalse(s4.vocalSolo)
+    }
+
+    func testKeepAwakeStateAndPlaybackEndMode() {
+        var keepAwake = KeepAwakeState()
+        XCTAssertFalse(keepAwake.isActive)
+        XCTAssertTrue(keepAwake.set(.practicePlayback, active: true))
+        XCTAssertTrue(keepAwake.set(.deviceTransfer, active: true))
+        XCTAssertTrue(keepAwake.set(.practicePlayback, active: false))
+        XCTAssertTrue(keepAwake.isActive)
+        XCTAssertFalse(keepAwake.set(.deviceTransfer, active: false))
+        XCTAssertFalse(keepAwake.isActive)
+
+        XCTAssertEqual(PlaybackEndMode.stop.next, .repeatOne)
+        XCTAssertEqual(PlaybackEndMode.repeatOne.next, .sequence)
+        XCTAssertEqual(PlaybackEndMode.sequence.next, .stop)
+    }
+
+    func testAccompanimentModelCatalogAndOfflineDownloadLifecycle() async throws {
+        XCTAssertEqual(AccompanimentModelCatalog.availableModels(for: .ios).map(\.id), [.htDemucs])
+        XCTAssertEqual(AccompanimentModelCatalog.availableModels(for: .macos).map(\.id), [.htDemucs, .melBandRoformerKim])
+        XCTAssertEqual(AccompanimentModelID.normalize("htdemucs"), "ht-demucs")
+        XCTAssertEqual(AccompanimentModelID.normalize("htdemucs-v2"), "ht-demucs")
+        XCTAssertEqual(AccompanimentModelID.normalize("kim"), "mel-band-roformer-kim")
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kareoke-model-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let suiteName = "KareokeCoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let validPayload = Data("synthetic-kim-onnx-model-bytes".utf8)
+        let validSha = SHA256.hash(data: validPayload).map { String(format: "%02x", $0) }.joined()
+        let sumsText = "\(validSha)  \(AccompanimentModelCatalog.melBandRoformerKim.assetFileName)\n"
+
+        // 1. Download Kim via mock transport and verify atomic persistence
+        let manager = await AccompanimentModelManager(
+            platform: .macos,
+            modelsDirectory: dir,
+            defaults: defaults,
+            downloader: { _, destination, _, _, onProgress in
+                onProgress(Int64(validPayload.count / 2), Int64(validPayload.count))
+                try validPayload.write(to: destination)
+                onProgress(Int64(validPayload.count), Int64(validPayload.count))
+            },
+            shaSumsFetcher: { _ in sumsText }
+        )
+
+        await MainActor.run {
+            XCTAssertFalse(manager.hasAnyReadyModel)
+            manager.selectModel(.melBandRoformerKim)
+            manager.download(.melBandRoformerKim)
+        }
+
+        for _ in 0..<50 {
+            let busy = await MainActor.run { manager.state(for: .melBandRoformerKim).isBusy }
+            if !busy { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        let readyURL = await MainActor.run { manager.activeReadyModelURL }
+        XCTAssertNotNil(readyURL)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(readyURL)), validPayload)
+
+        // 2. Re-open manager after simulated overwrite install -> model remains ready
+        let reopened = await AccompanimentModelManager(
+            platform: .macos,
+            modelsDirectory: dir,
+            defaults: defaults
+        )
+        await MainActor.run {
+            XCTAssertEqual(reopened.selectedModelID, .melBandRoformerKim)
+            XCTAssertTrue(reopened.isReady(.melBandRoformerKim))
+        }
+
+        // 3. Corrupted re-download must fail checksum without destroying existing ready file
+        let corruptManager = await AccompanimentModelManager(
+            platform: .macos,
+            modelsDirectory: dir,
+            defaults: defaults,
+            downloader: { _, destination, _, _, _ in
+                try Data("corrupted-bytes".utf8).write(to: destination)
+            },
+            shaSumsFetcher: { _ in sumsText }
+        )
+        await MainActor.run {
+            corruptManager.download(.melBandRoformerKim)
+        }
+        for _ in 0..<50 {
+            let busy = await MainActor.run { corruptManager.state(for: .melBandRoformerKim).isBusy }
+            if !busy { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let preservedURL = await MainActor.run { corruptManager.readyModelURL(for: .melBandRoformerKim) }
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(preservedURL)), validPayload)
     }
 }

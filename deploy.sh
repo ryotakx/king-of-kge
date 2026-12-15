@@ -3,17 +3,15 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")" && pwd -P)
 tools_dir="$root/.tools"
-model_dir="$root/android/app/src/main/assets/models"
-model_sha=d05c269d0178d2a72ad484b10b11dd370193fc923201c3b27a99f848745db70a
-model_url=https://huggingface.co/StemSplitio/htdemucs-onnx/resolve/d54ed9eb60e258ea82131c6ee14578628816456a/htdemucs_fp16weights.onnx
 
 usage() {
     cat <<'EOF'
-Usage: ./deploy.sh prepare | macos [--open] | ios [--simulator] [--open] | android [--install]
-  prepare   Fetch pinned native dependencies and the verified HT Demucs model.
+Usage: ./deploy.sh prepare | macos [--open] | ios [--simulator] [--open] | android [--install] | windows
+  prepare   Fetch pinned native dependencies (rubberband, dr_libs). Models are fetched on demand in-app.
   macos     Build the Apple silicon macOS app. --open also launches it.
   ios       Build an unsigned arm64 .ipa for Sideloadly. --simulator builds for iOS Simulator; --open launches it.
   android   Build the Android debug APK. --install also installs it with adb.
+  windows   Verify Windows core/UI (runs full NSIS installer build on Windows via windows/build.ps1).
 EOF
 }
 
@@ -40,44 +38,11 @@ prepare_native() (
         fail "Expected a clean $name checkout at $revision in $destination. Move the existing copy aside and retry."
 )
 
-has_model_checksum() {
-    [[ -f "$1" ]] || return 1
-    if command -v shasum >/dev/null 2>&1; then
-        printf '%s  %s\n' "$model_sha" "$1" | shasum -a 256 -c - >/dev/null 2>&1
-    else
-        printf '%s  %s\n' "$model_sha" "$1" | sha256sum -c - >/dev/null 2>&1
-    fi
-}
-
-prepare_model() (
-    local destination="$model_dir/htdemucs.onnx" stage
-    if has_model_checksum "$destination"; then
-        return 0
-    fi
-    [[ ! -e "$destination" ]] || fail "SHA-256 mismatch: $destination. Move the existing file aside and retry."
-    mkdir -p "$model_dir"
-    stage=$(mktemp "$tools_dir/htdemucs.XXXXXXXX")
-    trap 'rm -f -- "$stage"' EXIT
-    if [[ -n ${KAREOKE_HTDEMUCS_FILE:-} ]]; then
-        cp -- "$KAREOKE_HTDEMUCS_FILE" "$stage"
-    else
-        command -v curl >/dev/null 2>&1 || fail 'Install curl to download the HT Demucs model.'
-        printf 'Downloading HT Demucs (~158 MiB)\n' >&2
-        curl --fail --location --silent --show-error --retry 2 --connect-timeout 20 --max-time 600 \
-            --proto '=https' --proto-redir '=https' "$model_url" -o "$stage"
-    fi
-    has_model_checksum "$stage" || fail 'HT Demucs download failed SHA-256 verification.'
-    mv -f "$stage" "$destination"
-)
-
 prepare() {
     command -v git >/dev/null 2>&1 || fail 'Install Git before running this script.'
-    command -v shasum >/dev/null 2>&1 || command -v sha256sum >/dev/null 2>&1 ||
-        fail 'Install shasum or sha256sum before running this script.'
     mkdir -p "$tools_dir"
     prepare_native rubberband https://github.com/breakfastquay/rubberband.git e4296ac80b1170018a110bc326fd0d45a0eb27d6
     prepare_native dr_libs https://github.com/mackron/dr_libs.git a466dbe88fe2576d46c43877d602f3d66b8561a7
-    prepare_model
 }
 
 configure_android() {
@@ -157,6 +122,22 @@ case ${1:---help} in
             "$ANDROID_HOME/platform-tools/adb" install -r "$apk"
         fi
         printf '%s\n' "$apk"
+        ;;
+    windows)
+        [[ $# == 1 ]] || fail 'Usage: ./deploy.sh windows'
+        prepare
+        case $(uname -s) in
+            MINGW*|MSYS*|CYGWIN*|Windows_NT)
+                powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root/windows/build.ps1"
+                ;;
+            *)
+                cargo test --manifest-path "$root/windows/src-tauri/kareoke-core/Cargo.toml"
+                if [[ -f "$root/windows/package.json" ]]; then
+                    (cd "$root/windows" && npm test -- --run)
+                fi
+                printf 'Offline Windows core checks passed. Run windows\\build.ps1 on Windows (or GitHub Actions) to build the NSIS installer.\n'
+                ;;
+        esac
         ;;
     *)
         usage >&2

@@ -430,7 +430,7 @@ final class PeerClientConnection: @unchecked Sendable {
     private func setTransferActive(_ active: Bool) {
         guard isTransferring != active else { return }
         isTransferring = active
-        UIApplication.shared.isIdleTimerDisabled = active
+        IdleTimerCoordinator.shared.set(.deviceTransfer, active: active)
         if active {
             if bgTaskID == .invalid {
                 bgTaskID = UIApplication.shared.beginBackgroundTask(withName: "KareokePeerSync") { [weak self] in

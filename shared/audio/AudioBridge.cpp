@@ -1,6 +1,7 @@
 #include "AudioBridge.h"
 #define DR_FLAC_IMPLEMENTATION
 #include "engine.hpp"
+#include "onnx_model_contract.hpp"
 #include "vocal_separation.h"
 #include <TargetConditionals.h>
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <onnxruntime_c_api.h>
 #include <string>
 #include <thread>
+#include <vector>
 #if !TARGET_OS_IPHONE
 #include <dlfcn.h>
 #endif
@@ -253,26 +255,106 @@ public:
 };
 }
 
-bool kAudioGenerateAccompaniment(const char* runtime, const char* model, const char* original,
-                                 const char* destination, KDemucsProgress progress, void* context,
-                                 char* error, uint32_t errorCapacity) {
+struct ScopedOrtTypeInfo {
+    const OrtApi& api;
+    OrtTypeInfo* ptr = nullptr;
+    explicit ScopedOrtTypeInfo(const OrtApi& api) : api(api) {}
+    ~ScopedOrtTypeInfo() { if (ptr) api.ReleaseTypeInfo(ptr); }
+};
+
+struct ScopedOrtValue {
+    const OrtApi& api;
+    OrtValue* ptr = nullptr;
+    explicit ScopedOrtValue(const OrtApi& api) : api(api) {}
+    ~ScopedOrtValue() { if (ptr) api.ReleaseValue(ptr); }
+};
+
+struct ScopedOrtTensorTypeInfo {
+    const OrtApi& api;
+    OrtTensorTypeAndShapeInfo* ptr = nullptr;
+    explicit ScopedOrtTensorTypeInfo(const OrtApi& api) : api(api) {}
+    ~ScopedOrtTensorTypeInfo() { if (ptr) api.ReleaseTensorTypeAndShapeInfo(ptr); }
+};
+
+struct ScopedOrtString {
+    OrtAllocator* allocator = nullptr;
+    char* ptr = nullptr;
+    ScopedOrtString(OrtAllocator* alloc) : allocator(alloc) {}
+    ~ScopedOrtString() {
+        if (allocator && ptr) allocator->Free(allocator, ptr);
+    }
+};
+
+OnnxTensorSpec readTensorSpec(const OrtApi& api, OrtAllocator* allocator, OrtSession* session,
+                              size_t index, bool isInput) {
+    ScopedOrtString name(allocator);
+    ScopedOrtTypeInfo typeInfo(api);
+    auto check = [&api](OrtStatus* status) {
+        if (!status) return;
+        std::string message(api.GetErrorMessage(status));
+        api.ReleaseStatus(status);
+        throw std::runtime_error(message);
+    };
+    if (isInput) {
+        check(api.SessionGetInputName(session, index, allocator, &name.ptr));
+        check(api.SessionGetInputTypeInfo(session, index, &typeInfo.ptr));
+    } else {
+        check(api.SessionGetOutputName(session, index, allocator, &name.ptr));
+        check(api.SessionGetOutputTypeInfo(session, index, &typeInfo.ptr));
+    }
+    const OrtTensorTypeAndShapeInfo* tensorInfo = nullptr;
+    check(api.CastTypeInfoToTensorInfo(typeInfo.ptr, &tensorInfo));
+    if (!tensorInfo) throw std::runtime_error("ONNX model port is not a tensor");
+    ONNXTensorElementDataType elemType = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+    check(api.GetTensorElementType(tensorInfo, &elemType));
+    if (elemType != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
+        throw std::runtime_error("ONNX separation tensor must be float32");
+    }
+    size_t dimCount = 0;
+    check(api.GetDimensionsCount(tensorInfo, &dimCount));
+    std::vector<int64_t> dims(dimCount);
+    if (dimCount > 0) {
+        check(api.GetDimensions(tensorInfo, dims.data(), dimCount));
+    }
+    return OnnxTensorSpec{name.ptr ? std::string(name.ptr) : std::string(), std::move(dims)};
+}
+
+OnnxSeparationPlan probeModelPlan(const OrtApi& api, OrtSession* session, const char* modelId) {
+    auto check = [&api](OrtStatus* status) {
+        if (!status) return;
+        std::string message(api.GetErrorMessage(status));
+        api.ReleaseStatus(status);
+        throw std::runtime_error(message);
+    };
+    OrtAllocator* allocator = nullptr;
+    check(api.GetAllocatorWithDefaultOptions(&allocator));
+    size_t inputCount = 0;
+    size_t outputCount = 0;
+    check(api.SessionGetInputCount(session, &inputCount));
+    check(api.SessionGetOutputCount(session, &outputCount));
+    if (inputCount < 1 || outputCount < 1) {
+        throw std::runtime_error("ONNX separation model must declare at least 1 input and 1 output");
+    }
+    OnnxTensorSpec inputSpec = readTensorSpec(api, allocator, session, 0, true);
+    std::vector<OnnxTensorSpec> outputSpecs;
+    outputSpecs.reserve(outputCount);
+    for (size_t i = 0; i < outputCount; ++i) {
+        outputSpecs.push_back(readTensorSpec(api, allocator, session, i, false));
+    }
+    return resolveOnnxSeparationPlan(inputSpec, outputSpecs, modelId);
+}
+
+bool kAudioGenerateAccompanimentImpl(const char* runtime, const char* model, const char* modelId,
+                                     const char* original, const char* destination,
+                                     KDemucsProgress progress, void* context,
+                                     char* error, uint32_t errorCapacity) {
     try {
         const OrtApi* api = resolveOrtApi(runtime);
         if (!api) throw std::runtime_error("ONNX Runtime API version mismatch");
 
         Engine source(original);
-        VocalSeparation separation(source.sampleRate, source.sourceChannels, source.totalPCMFrames,
-                [&source](uint64_t frame, uint64_t count, float* samples) {
-                    if (frame != source.sourceCursor && !source.seek(frame)) return false;
-                    source.sourceCursor = frame;
-                    const uint64_t decoded = source.readFrames(samples, count);
-                    source.sourceCursor += decoded;
-                    return decoded == count;
-                });
-        constexpr int64_t segment = VocalSeparation::DemucsSamples;
-        std::vector<float> input(2 * segment), output(8 * segment);
         Inference inference(*api);
-        inference.check(api->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "KareokeDemucs", &inference.env));
+        inference.check(api->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "KareokeSeparation", &inference.env));
         inference.check(api->CreateSessionOptions(&inference.options));
         int intraThreads = std::clamp(static_cast<int>(std::thread::hardware_concurrency() / 2), 2, 4);
         inference.check(api->SetIntraOpNumThreads(inference.options, intraThreads));
@@ -282,23 +364,68 @@ bool kAudioGenerateAccompaniment(const char* runtime, const char* model, const c
         inference.check(api->DisableMemPattern(inference.options));
         inference.check(api->CreateSession(inference.env, model, inference.options, &inference.session));
         inference.check(api->CreateCpuMemoryInfo(OrtDeviceAllocator, OrtMemTypeDefault, &inference.memory));
+
+        const OnnxSeparationPlan plan = probeModelPlan(*api, inference.session, modelId);
+        const int64_t segment = plan.segmentSamples;
+        VocalSeparation separation(source.sampleRate, source.sourceChannels, source.totalPCMFrames,
+                [&source](uint64_t frame, uint64_t count, float* samples) {
+                    if (frame != source.sourceCursor && !source.seek(frame)) return false;
+                    source.sourceCursor = frame;
+                    const uint64_t decoded = source.readFrames(samples, count);
+                    source.sourceCursor += decoded;
+                    return decoded == count;
+                },
+                static_cast<int>(segment));
+        std::vector<float> input(static_cast<size_t>(2) * segment);
+        std::vector<float> instrumentalPlanar(static_cast<size_t>(2) * segment);
         const int64_t inShape[] = {1, 2, segment};
-        const int64_t outShape[] = {1, 4, 2, segment};
-        inference.check(api->CreateTensorWithDataAsOrtValue(inference.memory, input.data(), input.size() * sizeof(float),
-                           inShape, 3, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &inference.in));
-        inference.check(api->CreateTensorWithDataAsOrtValue(inference.memory, output.data(), output.size() * sizeof(float),
-                           outShape, 4, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &inference.out));
-        const char* inName = "mix";
-        const char* outName = "stems";
+        inference.check(api->CreateTensorWithDataAsOrtValue(
+                inference.memory, input.data(), input.size() * sizeof(float),
+                inShape, 3, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &inference.in));
+
+        const char* inName = plan.inputName.c_str();
+        const char* outName = plan.outputName.c_str();
         const OrtValue* tensorIn = inference.in;
         FlacWriter writer;
         writer.open(destination, source.sampleRate, source.sourceChannels);
-        std::vector<int16_t> samples(separation.maxDemucsOutputFrames() * source.sourceChannels);
+        std::vector<int16_t> samples(separation.maxOutputFrames() * source.sourceChannels);
         uint64_t completed = 0;
-        while ((!progress || progress(completed, source.totalPCMFrames, context)) && separation.prepareDemucs(input.data())) {
-            inference.check(api->Run(inference.session, nullptr, &inName, &tensorIn, 1, &outName, 1, &inference.out));
+        while ((!progress || progress(completed, source.totalPCMFrames, context)) &&
+               separation.prepareSegment(input.data())) {
+            ScopedOrtValue chunkOut(*api);
+            inference.check(api->Run(inference.session, nullptr, &inName, &tensorIn, 1,
+                                     &outName, 1, &chunkOut.ptr));
             if (progress && !progress(completed, source.totalPCMFrames, context)) return false;
-            const int frames = separation.renderDemucs(output.data(), samples.data());
+            if (!chunkOut.ptr) throw std::runtime_error("ONNX Runtime returned null output");
+
+            ScopedOrtTensorTypeInfo outInfo(*api);
+            inference.check(api->GetTensorTypeAndShape(chunkOut.ptr, &outInfo.ptr));
+            ONNXTensorElementDataType outType = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+            inference.check(api->GetTensorElementType(outInfo.ptr, &outType));
+            if (outType != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
+                throw std::runtime_error("ONNX separation output tensor is not float32");
+            }
+            size_t dimCount = 0;
+            inference.check(api->GetDimensionsCount(outInfo.ptr, &dimCount));
+            std::vector<int64_t> actualDims(dimCount);
+            if (dimCount > 0) {
+                inference.check(api->GetDimensions(outInfo.ptr, actualDims.data(), dimCount));
+            }
+            const OnnxOutputMode effectiveMode = resolveOutputModeForLayout(
+                    actualDims, plan.outputName, static_cast<int>(segment));
+            size_t elemCount = 0;
+            inference.check(api->GetTensorShapeElementCount(outInfo.ptr, &elemCount));
+            const size_t needed = requiredOutputFloats(effectiveMode, static_cast<int>(segment));
+            if (elemCount < needed) {
+                throw std::runtime_error("ONNX separation output tensor element count too small");
+            }
+
+            float* outPtr = nullptr;
+            inference.check(api->GetTensorMutableData(chunkOut.ptr, reinterpret_cast<void**>(&outPtr)));
+            extractInstrumentalPlanar(effectiveMode, input.data(), outPtr,
+                                      static_cast<int>(segment), instrumentalPlanar.data());
+
+            const int frames = separation.renderInstrumental(instrumentalPlanar.data(), samples.data());
             if (frames > 0) writer.write(samples.data(), frames, source.sourceChannels);
             completed += frames;
         }
@@ -310,4 +437,19 @@ bool kAudioGenerateAccompaniment(const char* runtime, const char* model, const c
         if (error && errorCapacity) std::snprintf(error, errorCapacity, "%s", failure.what());
         return false;
     }
+}
+
+bool kAudioGenerateAccompaniment(const char* runtime, const char* model, const char* original,
+                                 const char* destination, KDemucsProgress progress, void* context,
+                                 char* error, uint32_t errorCapacity) {
+    return kAudioGenerateAccompanimentImpl(runtime, model, "ht-demucs", original, destination,
+                                           progress, context, error, errorCapacity);
+}
+
+bool kAudioGenerateAccompanimentForModel(const char* runtime, const char* model, const char* modelId,
+                                         const char* original, const char* destination,
+                                         KDemucsProgress progress, void* context,
+                                         char* error, uint32_t errorCapacity) {
+    return kAudioGenerateAccompanimentImpl(runtime, model, modelId, original, destination,
+                                           progress, context, error, errorCapacity);
 }

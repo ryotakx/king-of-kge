@@ -26,6 +26,8 @@ import android.os.PowerManager;
 import android.util.Log;
 import androidx.core.content.ContextCompat;
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -38,6 +40,8 @@ public final class PlaybackService extends Service
     public interface Listener {
         void onState(PlaybackController.StateSnapshot state);
         void onError(String message);
+        default void onSkipTrack(int delta) {}
+        default void onTrackCompleted() {}
     }
 
     public final class LocalBinder extends Binder {
@@ -50,6 +54,8 @@ public final class PlaybackService extends Service
     public static final String ACTION_PAUSE = "dev.kareoke.prototype.action.PAUSE";
     public static final String ACTION_TOGGLE = "dev.kareoke.prototype.action.TOGGLE";
     public static final String ACTION_STOP = "dev.kareoke.prototype.action.STOP";
+    public static final String ACTION_PREV = "dev.kareoke.prototype.action.PREV";
+    public static final String ACTION_NEXT = "dev.kareoke.prototype.action.NEXT";
     private static final String CHANNEL_ID = "kareoke-playback";
     private static final int NOTIFICATION_ID = 2001;
     private static final long WAKE_LOCK_TIMEOUT_MS = 2L * 60L * 60L * 1000L;
@@ -69,12 +75,17 @@ public final class PlaybackService extends Service
     private boolean silent;
     private boolean foreground;
     private boolean lastNotifyPlaying;
+    private boolean lastNotifyCanSkip;
     private String lastNotifyTitle;
     private String lastNotifyText;
     private String trackTitle;
     private String trackArtist;
     private String metadataTrackId;
     private long metadataDurationFrames = -1;
+    private boolean canSkipTracks = false;
+    private PlaybackEndMode playbackEndMode = PlaybackEndMode.STOP;
+    private boolean handledCompletion = false;
+    private String completedTrackId;
 
     private final AudioManager.OnAudioFocusChangeListener focusChangeListener = change -> {
         if (change == AudioManager.AUDIOFOCUS_LOSS) {
@@ -122,6 +133,7 @@ public final class PlaybackService extends Service
         notificationManager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         createNotificationChannel();
         createMediaSession();
+        playbackEndMode = PlaybackEndMode.load(this);
         PowerManager powerManager = (PowerManager) getSystemService(POWER_SERVICE);
         wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
                 getPackageName() + ":playback");
@@ -163,11 +175,33 @@ public final class PlaybackService extends Service
     }
 
     public void load(File file) {
+        handledCompletion = false;
         controller.load(file);
     }
 
     public void load(File file, String trackId, File accompaniment) {
+        handledCompletion = false;
         controller.load(file, trackId, accompaniment);
+    }
+
+    public void setCanSkipTracks(boolean canSkipTracks) {
+        if (this.canSkipTracks == canSkipTracks) return;
+        this.canSkipTracks = canSkipTracks;
+        if (snapshot != null) {
+            updateMediaSession(snapshot);
+            if (foreground) showForegroundNotification();
+        }
+    }
+
+    public void setPlaybackEndMode(PlaybackEndMode mode) {
+        PlaybackEndMode next = mode == null ? PlaybackEndMode.STOP : mode;
+        if (this.playbackEndMode == next) return;
+        this.playbackEndMode = next;
+        PlaybackEndMode.save(this, next);
+    }
+
+    public PlaybackEndMode getPlaybackEndMode() {
+        return playbackEndMode;
     }
 
     public void unload() {
@@ -260,7 +294,11 @@ public final class PlaybackService extends Service
         if (ACTION_PLAY.equals(action)) play();
         else if (ACTION_PAUSE.equals(action)) pause();
         else if (ACTION_TOGGLE.equals(action)) togglePlayPause();
-        else if (ACTION_STOP.equals(action)) {
+        else if (ACTION_PREV.equals(action)) {
+            if (listener != null) listener.onSkipTrack(-1);
+        } else if (ACTION_NEXT.equals(action)) {
+            if (listener != null) listener.onSkipTrack(1);
+        } else if (ACTION_STOP.equals(action)) {
             stop();
             hideForegroundNotification();
             stopSelf();
@@ -291,6 +329,26 @@ public final class PlaybackService extends Service
         updateMediaSession(state);
         updateMediaMetadata(state);
         if (listener != null) listener.onState(state);
+        handleTrackCompletionIfNeeded(state);
+    }
+
+    private void handleTrackCompletionIfNeeded(PlaybackController.StateSnapshot state) {
+        if (state.state != PlaybackController.State.COMPLETE) {
+            handledCompletion = false;
+            completedTrackId = state.trackId;
+            return;
+        }
+        if (handledCompletion && Objects.equals(completedTrackId, state.trackId)) {
+            return;
+        }
+        handledCompletion = true;
+        completedTrackId = state.trackId;
+        if (playbackEndMode == PlaybackEndMode.REPEAT_ONE) {
+            seekToFrame(0);
+            play();
+        } else if (playbackEndMode == PlaybackEndMode.SEQUENCE) {
+            if (listener != null) listener.onTrackCompleted();
+        }
     }
 
     @Override public void onError(String message) {
@@ -328,6 +386,12 @@ public final class PlaybackService extends Service
             @Override public void onPlay() { PlaybackService.this.play(); }
             @Override public void onPause() { PlaybackService.this.pause(); }
             @Override public void onStop() { PlaybackService.this.stop(); }
+            @Override public void onSkipToPrevious() {
+                if (listener != null) listener.onSkipTrack(-1);
+            }
+            @Override public void onSkipToNext() {
+                if (listener != null) listener.onSkipTrack(1);
+            }
             @Override public void onSeekTo(long positionMs) {
                 if (snapshot != null && snapshot.sampleRate > 0)
                     seekToFrame(positionMs * snapshot.sampleRate / 1000);
@@ -354,6 +418,9 @@ public final class PlaybackService extends Service
         long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE |
                 PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP |
                 PlaybackState.ACTION_SEEK_TO;
+        if (canSkipTracks) {
+            actions |= PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SKIP_TO_NEXT;
+        }
         mediaSession.setPlaybackState(new PlaybackState.Builder()
                 .setActions(actions)
                 .setState(mediaState, positionMs, (float) state.speed)
@@ -393,6 +460,7 @@ public final class PlaybackService extends Service
         String title = trackTitle != null ? trackTitle : lctx.getString(R.string.app_display_name);
         String text = snapshot == null ? lctx.getString(R.string.notify_audio_ready) : snapshot.message;
         if (foreground && playing == lastNotifyPlaying
+                && canSkipTracks == lastNotifyCanSkip
                 && Objects.equals(title, lastNotifyTitle)
                 && Objects.equals(text, lastNotifyText)) {
             return;
@@ -409,19 +477,43 @@ public final class PlaybackService extends Service
         Notification.Action stop = new Notification.Action.Builder(
                 android.R.drawable.ic_menu_close_clear_cancel, lctx.getString(R.string.notify_stop),
                 servicePendingIntent(ACTION_STOP, 2)).build();
-        Notification notification = new Notification.Builder(this, CHANNEL_ID)
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setContentIntent(contentIntent)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setOngoing(playing)
-                .setOnlyAlertOnce(true)
-                .addAction(playPause)
-                .addAction(stop)
+                .setOnlyAlertOnce(true);
+        List<Integer> compact = new ArrayList<>();
+        if (canSkipTracks) {
+            Notification.Action prev = new Notification.Action.Builder(
+                    android.R.drawable.ic_media_previous,
+                    lctx.getString(R.string.cd_prev_track),
+                    servicePendingIntent(ACTION_PREV, 3)).build();
+            Notification.Action next = new Notification.Action.Builder(
+                    android.R.drawable.ic_media_next,
+                    lctx.getString(R.string.cd_next_track),
+                    servicePendingIntent(ACTION_NEXT, 4)).build();
+            builder.addAction(prev);
+            builder.addAction(playPause);
+            builder.addAction(next);
+            builder.addAction(stop);
+            compact.add(0);
+            compact.add(1);
+            compact.add(2);
+        } else {
+            builder.addAction(playPause);
+            builder.addAction(stop);
+            compact.add(0);
+            compact.add(1);
+        }
+        int[] compactIndices = new int[compact.size()];
+        for (int i = 0; i < compact.size(); i++) compactIndices[i] = compact.get(i);
+        Notification notification = builder
                 .setStyle(new Notification.MediaStyle()
                         .setMediaSession(mediaSession.getSessionToken())
-                        .setShowActionsInCompactView(0, 1))
+                        .setShowActionsInCompactView(compactIndices))
                 .build();
         if (!foreground) {
             try {
@@ -433,6 +525,7 @@ public final class PlaybackService extends Service
                 }
                 foreground = true;
                 lastNotifyPlaying = playing;
+                lastNotifyCanSkip = canSkipTracks;
                 lastNotifyTitle = title;
                 lastNotifyText = text;
             } catch (RuntimeException restricted) {
@@ -441,6 +534,7 @@ public final class PlaybackService extends Service
         } else {
             notificationManager.notify(NOTIFICATION_ID, notification);
             lastNotifyPlaying = playing;
+            lastNotifyCanSkip = canSkipTracks;
             lastNotifyTitle = title;
             lastNotifyText = text;
         }

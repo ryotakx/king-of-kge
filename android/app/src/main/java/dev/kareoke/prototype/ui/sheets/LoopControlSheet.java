@@ -9,6 +9,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
@@ -16,6 +17,7 @@ import dev.kareoke.prototype.R;
 import dev.kareoke.prototype.ui.ThemePalette;
 import dev.kareoke.prototype.ui.UiUtil;
 import dev.kareoke.prototype.ui.widgets.BottomSheetHelper;
+import java.util.function.LongSupplier;
 
 /**
  * Unified AB loop anchor, 0.05s fine-tuning, and L/G/N preparation parameter bottom sheet.
@@ -28,6 +30,7 @@ public final class LoopControlSheet {
         void onApplyLoop(long loopA, long loopB, double leadSec, double gapSec, int rounds);
         void onExitLoop();
         void onPrepChanged(double leadSec, double gapSec, int rounds);
+        default void onTogglePlayPause() {}
     }
 
     private static final double[] LEAD_OPTIONS = {0.0, 0.5, 1.0, 2.0, 3.0};
@@ -39,16 +42,18 @@ public final class LoopControlSheet {
     private final Listener listener;
     private final long durationFrames;
     private final int sampleRate;
-    private final long currentPositionFrames;
+    private final LongSupplier positionSupplier;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private long loopA;
     private long loopB;
     private boolean loopEnabled;
+    private boolean playing;
     private double leadSec;
     private double gapSec;
     private int rounds;
 
+    private final ImageView miniPlayBtn;
     private final TextView aTimeView;
     private final TextView bTimeView;
     private final TextView hintView;
@@ -60,18 +65,19 @@ public final class LoopControlSheet {
     private BottomSheetDialog dialog;
 
     private LoopControlSheet(Context context, ThemePalette palette,
-                             long durationFrames, int sampleRate, long currentPositionFrames,
-                             long loopA, long loopB, boolean loopEnabled,
+                             long durationFrames, int sampleRate, LongSupplier positionSupplier,
+                             long loopA, long loopB, boolean loopEnabled, boolean playing,
                              double leadSec, double gapSec, int rounds,
                              Listener listener) {
         this.context = context;
         this.palette = palette;
         this.durationFrames = Math.max(0, durationFrames);
         this.sampleRate = sampleRate > 0 ? sampleRate : 44_100;
-        this.currentPositionFrames = Math.max(0, currentPositionFrames);
+        this.positionSupplier = positionSupplier;
         this.loopA = loopA;
         this.loopB = loopB;
         this.loopEnabled = loopEnabled;
+        this.playing = playing;
         this.leadSec = Math.max(0.0, Math.min(3.0, leadSec));
         this.gapSec = Math.max(0.0, Math.min(5.0, gapSec));
         this.rounds = Math.max(0, rounds);
@@ -80,13 +86,30 @@ public final class LoopControlSheet {
         LinearLayout body = new LinearLayout(context);
         body.setOrientation(LinearLayout.VERTICAL);
 
+        LinearLayout header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(0, 0, 0, UiUtil.dp(context, 12));
+
         TextView title = new TextView(context);
         title.setText(R.string.loop_sheet_title);
         title.setTextSize(19);
         title.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         title.setTextColor(palette.ink);
-        title.setPadding(0, 0, 0, UiUtil.dp(context, 12));
-        body.addView(title);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        miniPlayBtn = new ImageView(context);
+        miniPlayBtn.setScaleType(ImageView.ScaleType.CENTER);
+        miniPlayBtn.setBackground(UiUtil.rippleRounded(context, palette.surfaceVariant, palette.ripple, 18f));
+        miniPlayBtn.setContentDescription(context.getString(R.string.cd_play_pause));
+        miniPlayBtn.setOnClickListener(v -> {
+            UiUtil.hapticTick(v);
+            listener.onTogglePlayPause();
+        });
+        UiUtil.attachSpringPress(miniPlayBtn);
+        header.addView(miniPlayBtn, new LinearLayout.LayoutParams(
+                UiUtil.dp(context, 36), UiUtil.dp(context, 36)));
+        body.addView(header);
 
         // Side-by-side A and B anchor cards
         LinearLayout cardsRow = new LinearLayout(context);
@@ -275,15 +298,37 @@ public final class LoopControlSheet {
         dialog.setOnDismissListener(d -> handler.removeCallbacksAndMessages(null));
         syncBoundsUi();
         syncChips();
+        updatePlayState(playing);
     }
 
-    public static void show(Context context, ThemePalette palette,
-                            long durationFrames, int sampleRate, long currentPositionFrames,
-                            long loopA, long loopB, boolean loopEnabled,
-                            double leadSec, double gapSec, int rounds,
-                            Listener listener) {
-        new LoopControlSheet(context, palette, durationFrames, sampleRate, currentPositionFrames,
-                loopA, loopB, loopEnabled, leadSec, gapSec, rounds, listener).dialog.show();
+    public static LoopControlSheet show(Context context, ThemePalette palette,
+                                        long durationFrames, int sampleRate, LongSupplier positionSupplier,
+                                        long loopA, long loopB, boolean loopEnabled, boolean playing,
+                                        double leadSec, double gapSec, int rounds,
+                                        Listener listener) {
+        LoopControlSheet sheet = new LoopControlSheet(context, palette, durationFrames, sampleRate,
+                positionSupplier, loopA, loopB, loopEnabled, playing, leadSec, gapSec, rounds, listener);
+        sheet.dialog.show();
+        return sheet;
+    }
+
+    public boolean isShowing() {
+        return dialog.isShowing();
+    }
+
+    public void dismiss() {
+        if (dialog.isShowing()) dialog.dismiss();
+    }
+
+    public void updatePlayState(boolean playing) {
+        this.playing = playing;
+        UiUtil.tintIcon(miniPlayBtn, playing ? R.drawable.ic_pause : R.drawable.ic_play, palette.ink);
+    }
+
+    private long currentPosition() {
+        if (positionSupplier == null) return 0L;
+        return Math.max(0L, Math.min(durationFrames > 0 ? durationFrames : Long.MAX_VALUE,
+                positionSupplier.getAsLong()));
     }
 
     private LinearLayout createAnchorCard(boolean isStart) {
@@ -312,8 +357,9 @@ public final class LoopControlSheet {
         TextView setHere = smallChip(context.getString(R.string.loop_set_here));
         setHere.setOnClickListener(v -> {
             UiUtil.hapticTick(v);
-            if (isStart) loopA = currentPositionFrames;
-            else loopB = currentPositionFrames;
+            long pos = currentPosition();
+            if (isStart) loopA = pos;
+            else loopB = pos;
             if (loopEnabled && hasValidBounds()) {
                 listener.onApplyLoop(loopA, loopB, leadSec, gapSec, rounds);
             } else {
@@ -373,11 +419,11 @@ public final class LoopControlSheet {
         long stepFrames = Math.max(1L, Math.round(0.05 * sampleRate));
         long minSpan = Math.round(0.5 * sampleRate);
         if (isStart) {
-            long base = loopA >= 0 ? loopA : currentPositionFrames;
+            long base = loopA >= 0 ? loopA : currentPosition();
             long maxA = loopB >= 0 ? Math.max(0L, loopB - minSpan) : durationFrames;
             loopA = Math.max(0L, Math.min(maxA, base + direction * stepFrames));
         } else {
-            long base = loopB >= 0 ? loopB : currentPositionFrames;
+            long base = loopB >= 0 ? loopB : currentPosition();
             long minB = loopA >= 0 ? Math.min(durationFrames, loopA + minSpan) : 0L;
             loopB = Math.max(minB, Math.min(durationFrames, base + direction * stepFrames));
         }

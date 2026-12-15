@@ -5,8 +5,10 @@ import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.os.SystemClock;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.slider.Slider;
@@ -24,14 +26,27 @@ public final class VocalMixSheet {
     public interface Listener {
         void onMixChanged(float accompanimentMix, boolean vocalSolo, boolean commit);
         void onTogglePlayPause();
+        void onGoToModelDownload();
+        void onGenerateAccompaniment();
+        void onImportAccompaniment();
     }
 
+    private boolean hasAccompaniment;
+    private boolean modelReady;
+    private int generatingPercent;
     private int vocalPercent;
     private int preferredHalfMicPercent;
     private boolean vocalSolo;
     private boolean playing;
     private long lastSliderDispatchMs = 0L;
 
+    private final LinearLayout noAccompCard;
+    private final TextView noAccompTitleView;
+    private final TextView noAccompDescView;
+    private final ProgressBar noAccompProgress;
+    private final LinearLayout noAccompActions;
+    private final TextView noAccompPrimaryBtn;
+    private final TextView noAccompImportBtn;
     private final SegmentedPillView modeSegmented;
     private final TextView mixValueView;
     private final Slider mixSlider;
@@ -43,10 +58,14 @@ public final class VocalMixSheet {
     private final BottomSheetDialog dialog;
 
     private VocalMixSheet(Context context, ThemePalette palette,
+                          boolean hasAccompaniment, boolean modelReady, int generatingPercent,
                           int initialVocalPercent, int initialPreferredHalfMicPercent,
                           boolean initialVocalSolo, boolean playing, Listener listener) {
         this.context = context;
         this.palette = palette;
+        this.hasAccompaniment = hasAccompaniment;
+        this.modelReady = modelReady;
+        this.generatingPercent = generatingPercent;
         this.vocalPercent = VocalMixHelper.clampVocalPercent(initialVocalPercent);
         this.preferredHalfMicPercent = VocalMixHelper.clampHalfMicPercent(initialPreferredHalfMicPercent);
         if (this.vocalPercent > 0 && this.vocalPercent < 100) {
@@ -86,6 +105,57 @@ public final class VocalMixSheet {
         header.addView(miniPlayBtn, playLp);
         body.addView(header);
 
+        // No-accompaniment guidance banner (hidden when accompaniment exists)
+        noAccompCard = new LinearLayout(context);
+        noAccompCard.setOrientation(LinearLayout.VERTICAL);
+        noAccompCard.setBackground(UiUtil.rounded(context, palette.surfaceVariant, 18f));
+        noAccompCard.setPadding(UiUtil.dp(context, 14), UiUtil.dp(context, 12),
+                UiUtil.dp(context, 14), UiUtil.dp(context, 12));
+
+        noAccompTitleView = new TextView(context);
+        noAccompTitleView.setTextSize(14.5f);
+        noAccompTitleView.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        noAccompTitleView.setTextColor(palette.ink);
+        noAccompCard.addView(noAccompTitleView);
+
+        noAccompDescView = new TextView(context);
+        noAccompDescView.setTextSize(12.5f);
+        noAccompDescView.setTextColor(palette.inkSecondary);
+        LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(-1, -2);
+        descLp.topMargin = UiUtil.dp(context, 4);
+        noAccompCard.addView(noAccompDescView, descLp);
+
+        noAccompProgress = new ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal);
+        noAccompProgress.setMax(100);
+        noAccompProgress.setProgressTintList(ColorStateList.valueOf(palette.primary));
+        noAccompProgress.setProgressBackgroundTintList(ColorStateList.valueOf(palette.outlineSubtle));
+        LinearLayout.LayoutParams progLp = new LinearLayout.LayoutParams(-1, UiUtil.dp(context, 6));
+        progLp.topMargin = UiUtil.dp(context, 10);
+        noAccompCard.addView(noAccompProgress, progLp);
+
+        noAccompActions = new LinearLayout(context);
+        noAccompActions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(-1, -2);
+        actLp.topMargin = UiUtil.dp(context, 10);
+
+        noAccompPrimaryBtn = bannerActionButton(true);
+        LinearLayout.LayoutParams priLp = new LinearLayout.LayoutParams(0, UiUtil.dp(context, 36), 1f);
+        priLp.setMarginEnd(UiUtil.dp(context, 8));
+        noAccompActions.addView(noAccompPrimaryBtn, priLp);
+
+        noAccompImportBtn = bannerActionButton(false);
+        noAccompImportBtn.setText(R.string.action_import_accomp);
+        noAccompImportBtn.setOnClickListener(v -> {
+            UiUtil.hapticTick(v);
+            listener.onImportAccompaniment();
+        });
+        noAccompActions.addView(noAccompImportBtn, new LinearLayout.LayoutParams(0, UiUtil.dp(context, 36), 1f));
+        noAccompCard.addView(noAccompActions, actLp);
+
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
+        cardLp.bottomMargin = UiUtil.dp(context, 12);
+        body.addView(noAccompCard, cardLp);
+
         // 4-mode segmented switcher
         modeSegmented = new SegmentedPillView(context);
         modeSegmented.setItems(
@@ -95,6 +165,9 @@ public final class VocalMixSheet {
                 context.getString(R.string.vocal_mix_solo));
         modeSegmented.applyTheme(palette);
         modeSegmented.setOnSelectListener(index -> {
+            if (!this.hasAccompaniment && index != 0) {
+                return;
+            }
             if (index == 0) {
                 this.vocalSolo = false;
                 this.vocalPercent = 100;
@@ -108,7 +181,9 @@ public final class VocalMixSheet {
                 this.vocalSolo = true;
             }
             syncUi(true);
-            dispatchNow(true);
+            if (this.hasAccompaniment) {
+                dispatchNow(true);
+            }
         });
         LinearLayout.LayoutParams segLp = new LinearLayout.LayoutParams(-1, UiUtil.dp(context, 40));
         segLp.bottomMargin = UiUtil.dp(context, 12);
@@ -150,7 +225,7 @@ public final class VocalMixSheet {
         mixSlider.setHaloTintList(ColorStateList.valueOf(palette.withAlpha(palette.primary, 40)));
         mixSlider.setContentDescription(context.getString(R.string.vocal_mix_slider_cd));
         mixSlider.addOnChangeListener((slider, value, fromUser) -> {
-            if (!fromUser) return;
+            if (!fromUser || !this.hasAccompaniment) return;
             int next = VocalMixHelper.clampVocalPercent(Math.round(value));
             if (next != this.vocalPercent && (next == 0 || next == 100
                     || next == VocalMixHelper.DEFAULT_HALF_MIC_VOCAL_PERCENT)) {
@@ -171,6 +246,7 @@ public final class VocalMixSheet {
         mixSlider.addOnSliderTouchListener(new Slider.OnSliderTouchListener() {
             @Override public void onStartTrackingTouch(Slider slider) {}
             @Override public void onStopTrackingTouch(Slider slider) {
+                if (!VocalMixSheet.this.hasAccompaniment) return;
                 int finalVal = VocalMixHelper.clampVocalPercent(Math.round(slider.getValue()));
                 VocalMixSheet.this.vocalSolo = false;
                 VocalMixSheet.this.vocalPercent = finalVal;
@@ -205,6 +281,7 @@ public final class VocalMixSheet {
             int preset = presets[i];
             TextView chip = presetChip(preset + "%");
             chip.setOnClickListener(v -> {
+                if (!this.hasAccompaniment) return;
                 UiUtil.hapticTick(v);
                 this.vocalSolo = false;
                 this.vocalPercent = preset;
@@ -227,10 +304,12 @@ public final class VocalMixSheet {
     }
 
     public static VocalMixSheet show(Context context, ThemePalette palette,
+                                     boolean hasAccompaniment, boolean modelReady, int generatingPercent,
                                      int initialVocalPercent, int initialPreferredHalfMicPercent,
                                      boolean initialVocalSolo, boolean playing, Listener listener) {
-        VocalMixSheet sheet = new VocalMixSheet(context, palette, initialVocalPercent,
-                initialPreferredHalfMicPercent, initialVocalSolo, playing, listener);
+        VocalMixSheet sheet = new VocalMixSheet(context, palette, hasAccompaniment, modelReady,
+                generatingPercent, initialVocalPercent, initialPreferredHalfMicPercent,
+                initialVocalSolo, playing, listener);
         sheet.dialog.show();
         return sheet;
     }
@@ -248,18 +327,82 @@ public final class VocalMixSheet {
         UiUtil.tintIcon(miniPlayBtn, playing ? R.drawable.ic_pause : R.drawable.ic_play, palette.ink);
     }
 
+    public void updateAccompanimentState(boolean hasAccompaniment, boolean modelReady,
+                                         int generatingPercent, int vocalPercent, boolean vocalSolo) {
+        int nextPct = hasAccompaniment ? VocalMixHelper.clampVocalPercent(vocalPercent) : 100;
+        boolean nextSolo = hasAccompaniment && vocalSolo;
+        if (this.hasAccompaniment == hasAccompaniment
+                && this.modelReady == modelReady
+                && this.generatingPercent == generatingPercent
+                && (!hasAccompaniment || (this.vocalPercent == nextPct && this.vocalSolo == nextSolo))) {
+            return;
+        }
+        this.hasAccompaniment = hasAccompaniment;
+        this.modelReady = modelReady;
+        this.generatingPercent = generatingPercent;
+        if (hasAccompaniment) {
+            this.vocalPercent = nextPct;
+            this.vocalSolo = nextSolo;
+            if (this.vocalPercent > 0 && this.vocalPercent < 100) {
+                this.preferredHalfMicPercent = this.vocalPercent;
+            }
+        }
+        syncUi(true);
+    }
+
     private void syncUi(boolean syncSlider) {
-        mixValueView.setText(VocalMixHelper.readoutLabel(context, vocalPercent, vocalSolo));
-        mixValueView.setTextColor(!vocalSolo && vocalPercent == 100 ? palette.ink : palette.primary);
-        modeSegmented.setSelectedIndex(VocalMixHelper.modeIndex(vocalPercent, vocalSolo), syncSlider);
-        mixSlider.setEnabled(!vocalSolo);
-        mixSlider.setAlpha(vocalSolo ? 0.45f : 1.0f);
+        if (hasAccompaniment) {
+            noAccompCard.setVisibility(View.GONE);
+        } else {
+            noAccompCard.setVisibility(View.VISIBLE);
+            if (generatingPercent >= 0) {
+                noAccompTitleView.setText(context.getString(R.string.vocal_mix_generating_title,
+                        Math.max(0, Math.min(100, generatingPercent))));
+                noAccompDescView.setText(R.string.vocal_mix_generating_desc);
+                noAccompProgress.setVisibility(View.VISIBLE);
+                noAccompProgress.setProgress(Math.max(0, Math.min(100, generatingPercent)));
+                noAccompActions.setVisibility(View.GONE);
+            } else if (!modelReady) {
+                noAccompTitleView.setText(R.string.vocal_mix_no_model_title);
+                noAccompDescView.setText(R.string.vocal_mix_no_model_desc);
+                noAccompProgress.setVisibility(View.GONE);
+                noAccompActions.setVisibility(View.VISIBLE);
+                noAccompPrimaryBtn.setText(R.string.action_go_download_model);
+                noAccompPrimaryBtn.setOnClickListener(v -> {
+                    UiUtil.hapticTick(v);
+                    dismiss();
+                    listener.onGoToModelDownload();
+                });
+            } else {
+                noAccompTitleView.setText(R.string.vocal_mix_no_accomp_title);
+                noAccompDescView.setText(R.string.vocal_mix_no_accomp_desc);
+                noAccompProgress.setVisibility(View.GONE);
+                noAccompActions.setVisibility(View.VISIBLE);
+                noAccompPrimaryBtn.setText(R.string.action_generate_accomp);
+                noAccompPrimaryBtn.setOnClickListener(v -> {
+                    UiUtil.hapticTick(v);
+                    listener.onGenerateAccompaniment();
+                });
+            }
+        }
+
+        int displayPercent = hasAccompaniment ? vocalPercent : 100;
+        boolean displaySolo = hasAccompaniment && vocalSolo;
+        mixValueView.setText(VocalMixHelper.readoutLabel(context, displayPercent, displaySolo));
+        mixValueView.setTextColor(!displaySolo && displayPercent == 100 ? palette.ink : palette.primary);
+        modeSegmented.setEnabledItems(true, hasAccompaniment, hasAccompaniment, hasAccompaniment);
+        modeSegmented.setSelectedIndex(VocalMixHelper.modeIndex(displayPercent, displaySolo), syncSlider);
+        boolean sliderEnabled = hasAccompaniment && !displaySolo;
+        mixSlider.setEnabled(sliderEnabled);
+        mixSlider.setAlpha(sliderEnabled ? 1.0f : 0.42f);
         if (syncSlider) {
-            mixSlider.setValue(vocalPercent);
+            mixSlider.setValue(displayPercent);
         }
         int[] presets = VocalMixHelper.PRESET_VOCAL_PERCENTS;
         for (int i = 0; i < presets.length; i++) {
-            boolean active = !vocalSolo && presets[i] == vocalPercent;
+            boolean active = hasAccompaniment && !displaySolo && presets[i] == displayPercent;
+            presetViews[i].setEnabled(hasAccompaniment);
+            presetViews[i].setAlpha(hasAccompaniment ? 1.0f : 0.42f);
             presetViews[i].setTextColor(active ? palette.onPrimary : palette.inkSecondary);
             presetViews[i].setBackground(UiUtil.rippleRounded(
                     context, active ? palette.primary : palette.surface, palette.ripple, 14f));
@@ -268,7 +411,20 @@ public final class VocalMixSheet {
     }
 
     private void dispatchNow(boolean commit) {
+        if (!hasAccompaniment) return;
         listener.onMixChanged(VocalMixHelper.mixFromVocalPercent(vocalPercent), vocalSolo, commit);
+    }
+
+    private TextView bannerActionButton(boolean primary) {
+        TextView tv = new TextView(context);
+        tv.setTextSize(13f);
+        tv.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        tv.setGravity(Gravity.CENTER);
+        tv.setTextColor(primary ? palette.onPrimary : palette.ink);
+        tv.setBackground(UiUtil.rippleRounded(
+                context, primary ? palette.primary : palette.surface, palette.ripple, 14f));
+        UiUtil.attachSpringPress(tv);
+        return tv;
     }
 
     private TextView presetChip(String label) {

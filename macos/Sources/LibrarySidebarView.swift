@@ -313,6 +313,7 @@ struct LibrarySidebarView: View {
                                 isPlaying: song.id == workspace.currentSong?.id && workspace.player.active,
                                 isGenerating: workspace.generating == song.id,
                                 generationProgress: workspace.generationProgress,
+                                generationFailed: workspace.generationFailures[song.id] != nil,
                                 palette: palette,
                                 workspace: workspace,
                                 onSelect: {
@@ -513,6 +514,7 @@ private struct TrackCardRow: View {
     let isPlaying: Bool
     let isGenerating: Bool
     let generationProgress: Double
+    let generationFailed: Bool
     let palette: Palette
     let workspace: Workspace
     let onSelect: () -> Void
@@ -565,7 +567,14 @@ private struct TrackCardRow: View {
                         if song.accompaniment != nil {
                             badgePill(L("track.badge.accompaniment"), bg: isSelected ? palette.surface : palette.tint, fg: palette.primary)
                         } else if isGenerating {
-                            badgePill("\(Int(generationProgress * 100))%", bg: palette.surfaceVariant, fg: palette.secondary)
+                            let pct = min(99, max(0, Int((generationProgress * 100.0).rounded())))
+                            badgePill(L("track.badge.accomp_generating", pct), bg: palette.tint, fg: palette.primary)
+                        } else if generationFailed {
+                            badgePill(L("track.badge.accomp_failed"), bg: palette.dangerTint, fg: palette.danger)
+                        }
+
+                        if song.lyrics != nil {
+                            badgePill(L("track.badge.lyrics"), bg: palette.surfaceVariant, fg: palette.secondary)
                         }
 
                         if !badgeSummary.isEmpty {

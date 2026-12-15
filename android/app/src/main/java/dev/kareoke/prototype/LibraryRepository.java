@@ -89,9 +89,17 @@ public final class LibraryRepository {
         public final double speed;
         public final boolean loopEnabled;
         public final long lastPracticedAt;
+        public final int generatingPercent;
+        public final boolean accompanimentFailed;
 
         public TrackListItem(TrackEntity track, boolean hasAccompaniment, boolean hasLyrics,
                       double semitones, double speed, boolean loopEnabled, long lastPracticedAt) {
+            this(track, hasAccompaniment, hasLyrics, semitones, speed, loopEnabled, lastPracticedAt, -1, false);
+        }
+
+        public TrackListItem(TrackEntity track, boolean hasAccompaniment, boolean hasLyrics,
+                      double semitones, double speed, boolean loopEnabled, long lastPracticedAt,
+                      int generatingPercent, boolean accompanimentFailed) {
             this.track = track;
             this.hasAccompaniment = hasAccompaniment;
             this.hasLyrics = hasLyrics;
@@ -99,6 +107,8 @@ public final class LibraryRepository {
             this.speed = speed;
             this.loopEnabled = loopEnabled;
             this.lastPracticedAt = lastPracticedAt;
+            this.generatingPercent = generatingPercent;
+            this.accompanimentFailed = accompanimentFailed;
         }
     }
 
@@ -185,6 +195,8 @@ public final class LibraryRepository {
                 }
                 PracticeStateEntity currentState = dao.getPracticeState();
                 java.util.Set<String> tracksWithLyrics = new java.util.HashSet<>(dao.getTrackIdsWithLyrics());
+                AccompanimentProgress progress = AccompanimentProgress.read(context);
+                java.util.Set<String> failedIds = AccompanimentModelStore.failedTrackIds(context);
                 List<TrackListItem> items = new ArrayList<>(tracks.size());
                 for (TrackEntity track : tracks) {
                     TrackPracticeEntity practice = practiceByTrack.get(track.id);
@@ -211,8 +223,11 @@ public final class LibraryRepository {
                     }
                     boolean hasAccompaniment = accompanimentFile(context, track.id).isFile();
                     boolean hasLyrics = tracksWithLyrics.contains(track.id);
+                    int genPct = (!hasAccompaniment && progress != null && track.id.equals(progress.trackId))
+                            ? progress.percent : -1;
+                    boolean failed = !hasAccompaniment && genPct < 0 && failedIds.contains(track.id);
                     items.add(new TrackListItem(track, hasAccompaniment, hasLyrics,
-                            semitones, speed, loopEnabled, lastPracticedAt));
+                            semitones, speed, loopEnabled, lastPracticedAt, genPct, failed));
                 }
                 main.post(() -> callback.onResult(items));
             } catch (Exception error) {
@@ -415,6 +430,7 @@ public final class LibraryRepository {
                     deletedFile.deleteOnExit();
                 deleteDecodedCache(deleted);
                 deleteAccompaniment(deleted);
+                AccompanimentModelStore.clearTrackFailed(context, deleted.id);
                 RomajiStore.delete(context, deleted.id);
                 List<TrackEntity> tracks = dao.getTracks();
                 CurrentTrack next = null;
@@ -1013,6 +1029,7 @@ public final class LibraryRepository {
                     throw new java.io.UncheckedIOException(error);
                 }
             }
+            AccompanimentModelStore.clearTrackFailed(context, track.id);
             return true;
         });
     }
@@ -1072,6 +1089,7 @@ public final class LibraryRepository {
                 }
                 return null;
             });
+            AccompanimentModelStore.clearTrackFailed(context, track.id);
             AccompanimentJobs.notifyReady(context, track.id);
         } finally {
             if (staging.isFile()) staging.delete();
@@ -1080,6 +1098,7 @@ public final class LibraryRepository {
 
     private void deleteAccompaniment(TrackEntity track) {
         deleteModelMetadata(context, track.id);
+        AccompanimentModelStore.clearTrackFailed(context, track.id);
         File file = accompanimentFile(context, track.id);
         File staging = new File(file.getPath() + ".part");
         if (file.isFile() && !file.delete()) file.deleteOnExit();

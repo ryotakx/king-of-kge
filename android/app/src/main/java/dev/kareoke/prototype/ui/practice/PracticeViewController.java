@@ -25,6 +25,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import dev.kareoke.prototype.LrcParser;
 import dev.kareoke.prototype.LyricsEntity;
 import dev.kareoke.prototype.PlaybackController;
+import dev.kareoke.prototype.PlaybackEndMode;
 import dev.kareoke.prototype.PracticeStateEntity;
 import dev.kareoke.prototype.R;
 import dev.kareoke.prototype.TrackEntity;
@@ -47,6 +48,9 @@ public final class PracticeViewController {
         void onToggleRomaji();
         void onImportLyricsRequested();
         void onSeekToFrame(long frame);
+        void onPrevTrackRequested();
+        void onNextTrackRequested();
+        void onCyclePlaybackEndMode();
         void onReplayRequested();
         void onPlayPauseRequested();
         void onLoopButtonClicked();
@@ -67,6 +71,7 @@ public final class PracticeViewController {
     private final ImageView collapseBtn;
     private final TextView titleView;
     private final TextView artistView;
+    private final ImageView endModeBtn;
     private final TextView romajiBtn;
     private final ImageView moreBtn;
 
@@ -97,9 +102,11 @@ public final class PracticeViewController {
     private final TextView timeCurrent;
     private final TextView timeLoopBadge;
     private final TextView timeDuration;
+    private final ImageView prevTrackBtn;
     private final ImageView replayBtn;
     private final ImageView playPauseBtn;
     private final ImageView loopBtn;
+    private final ImageView nextTrackBtn;
     private final TextView pitchSpeedPill;
     private final VocalMixPillView vocalMixPill;
     private final TextView accompProgressPill;
@@ -113,6 +120,9 @@ public final class PracticeViewController {
     private int currentLyricIndex = -1;
     private long loopA = -1;
     private long loopB = -1;
+    private boolean canSkipTracks = false;
+    private PlaybackEndMode playbackEndMode = PlaybackEndMode.STOP;
+    private int lastGeneratingPercent = -1;
 
     private boolean selectionMode = false;
     private int selectionAnchor = -1;
@@ -186,6 +196,21 @@ public final class PracticeViewController {
         artistView.setVisibility(View.GONE);
         titleBox.addView(artistView);
         headerBar.addView(titleBox, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        endModeBtn = new ImageView(context);
+        endModeBtn.setScaleType(ImageView.ScaleType.CENTER);
+        endModeBtn.setImageResource(playbackEndMode.iconRes);
+        endModeBtn.setContentDescription(context.getString(
+                R.string.cd_playback_end_mode, context.getString(playbackEndMode.labelRes)));
+        endModeBtn.setOnClickListener(v -> {
+            UiUtil.hapticTick(v);
+            listener.onCyclePlaybackEndMode();
+        });
+        UiUtil.attachSpringPress(endModeBtn);
+        LinearLayout.LayoutParams endModeLp = new LinearLayout.LayoutParams(
+                UiUtil.dp(context, 36), UiUtil.dp(context, 36));
+        endModeLp.setMarginEnd(UiUtil.dp(context, 6));
+        headerBar.addView(endModeBtn, endModeLp);
 
         romajiBtn = new TextView(context);
         romajiBtn.setText("あ");
@@ -447,11 +472,26 @@ public final class PracticeViewController {
         timeRow.addView(timeDuration);
         cockpit.addView(timeRow);
 
-        // Transport row: Replay | Play/Pause Squircle | Loop Toggle
+        // Transport row: Prev | Replay | Play/Pause Squircle | Loop | Next
         LinearLayout transportRow = new LinearLayout(context);
         transportRow.setOrientation(LinearLayout.HORIZONTAL);
         transportRow.setGravity(Gravity.CENTER);
         transportRow.setPadding(0, UiUtil.dp(context, 2), 0, UiUtil.dp(context, 14));
+
+        prevTrackBtn = new ImageView(context);
+        prevTrackBtn.setScaleType(ImageView.ScaleType.CENTER);
+        prevTrackBtn.setImageResource(R.drawable.ic_skip_previous);
+        prevTrackBtn.setContentDescription(context.getString(R.string.cd_prev_track));
+        prevTrackBtn.setOnClickListener(v -> {
+            if (!canSkipTracks) return;
+            UiUtil.hapticTick(v);
+            listener.onPrevTrackRequested();
+        });
+        UiUtil.attachSpringPress(prevTrackBtn);
+        LinearLayout.LayoutParams prevLp = new LinearLayout.LayoutParams(
+                UiUtil.dp(context, 44), UiUtil.dp(context, 44));
+        prevLp.setMarginEnd(UiUtil.dp(context, 10));
+        transportRow.addView(prevTrackBtn, prevLp);
 
         replayBtn = new ImageView(context);
         replayBtn.setScaleType(ImageView.ScaleType.CENTER);
@@ -463,8 +503,8 @@ public final class PracticeViewController {
         });
         UiUtil.attachSpringPress(replayBtn);
         LinearLayout.LayoutParams repLp = new LinearLayout.LayoutParams(
-                UiUtil.dp(context, 52), UiUtil.dp(context, 52));
-        repLp.setMarginEnd(UiUtil.dp(context, 22));
+                UiUtil.dp(context, 48), UiUtil.dp(context, 48));
+        repLp.setMarginEnd(UiUtil.dp(context, 14));
         transportRow.addView(replayBtn, repLp);
 
         playPauseBtn = new ImageView(context);
@@ -477,7 +517,7 @@ public final class PracticeViewController {
         });
         UiUtil.attachSpringPress(playPauseBtn);
         transportRow.addView(playPauseBtn, new LinearLayout.LayoutParams(
-                UiUtil.dp(context, 68), UiUtil.dp(context, 56)));
+                UiUtil.dp(context, 64), UiUtil.dp(context, 54)));
 
         loopBtn = new ImageView(context);
         loopBtn.setScaleType(ImageView.ScaleType.CENTER);
@@ -489,9 +529,24 @@ public final class PracticeViewController {
         });
         UiUtil.attachSpringPress(loopBtn);
         LinearLayout.LayoutParams loopLp = new LinearLayout.LayoutParams(
-                UiUtil.dp(context, 52), UiUtil.dp(context, 52));
-        loopLp.setMarginStart(UiUtil.dp(context, 22));
+                UiUtil.dp(context, 48), UiUtil.dp(context, 48));
+        loopLp.setMarginStart(UiUtil.dp(context, 14));
         transportRow.addView(loopBtn, loopLp);
+
+        nextTrackBtn = new ImageView(context);
+        nextTrackBtn.setScaleType(ImageView.ScaleType.CENTER);
+        nextTrackBtn.setImageResource(R.drawable.ic_skip_next);
+        nextTrackBtn.setContentDescription(context.getString(R.string.cd_next_track));
+        nextTrackBtn.setOnClickListener(v -> {
+            if (!canSkipTracks) return;
+            UiUtil.hapticTick(v);
+            listener.onNextTrackRequested();
+        });
+        UiUtil.attachSpringPress(nextTrackBtn);
+        LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(
+                UiUtil.dp(context, 44), UiUtil.dp(context, 44));
+        nextLp.setMarginStart(UiUtil.dp(context, 10));
+        transportRow.addView(nextTrackBtn, nextLp);
         cockpit.addView(transportRow);
 
         // Studio pills row: Pitch/Speed | Original/Accompaniment | AB Fine-tune
@@ -648,10 +703,12 @@ public final class PracticeViewController {
                         context, changed ? palette.surfaceAccentTint : palette.surfaceVariant, palette.ripple, 20f));
                 UiUtil.tintIcon(playPauseBtn, R.drawable.ic_play, palette.onPrimary);
             }
-            vocalMixPill.setVisibility(hasAccompaniment ? View.VISIBLE : View.GONE);
-            if (hasAccompaniment) {
-                vocalMixPill.setState(VocalMixHelper.vocalPercentFromMix((float) state.accompanimentMix), state.vocalSolo);
-            }
+            vocalMixPill.setVisibility(View.VISIBLE);
+            vocalMixPill.setState(
+                    VocalMixHelper.vocalPercentFromMix((float) state.accompanimentMix),
+                    state.vocalSolo,
+                    hasAccompaniment);
+            lastGeneratingPercent = -1;
             accompProgressPill.setVisibility(View.GONE);
             boolean validBounds = state.loopStartFrame >= 0 && state.loopEndFrame > state.loopStartFrame;
             loopA = validBounds ? state.loopStartFrame : -1;
@@ -676,6 +733,7 @@ public final class PracticeViewController {
         UiUtil.tintIcon(moreBtn, R.drawable.ic_more, palette.ink);
         moreBtn.setBackground(UiUtil.rippleRounded(context, palette.surfaceVariant, palette.ripple, 22f));
 
+        styleEndModeButton();
         styleRomajiButton();
 
         selectionBanner.setBackground(UiUtil.rounded(context, palette.surfaceAccentTint, 16f));
@@ -713,14 +771,24 @@ public final class PracticeViewController {
         timeDuration.setTextColor(palette.inkMuted);
         timeLoopBadge.setTextColor(palette.primary);
 
+        UiUtil.tintIcon(prevTrackBtn, R.drawable.ic_skip_previous, palette.ink);
+        prevTrackBtn.setBackground(UiUtil.rippleRounded(context, palette.surfaceVariant, palette.ripple, 22f));
+        prevTrackBtn.setAlpha(canSkipTracks ? 1f : 0.38f);
+        prevTrackBtn.setEnabled(canSkipTracks);
+
         UiUtil.tintIcon(replayBtn, R.drawable.ic_replay, palette.ink);
-        replayBtn.setBackground(UiUtil.rippleRounded(context, palette.surfaceVariant, palette.ripple, 26f));
+        replayBtn.setBackground(UiUtil.rippleRounded(context, palette.surfaceVariant, palette.ripple, 24f));
 
         playPauseBtn.setBackground(UiUtil.rippleRounded(context, palette.primary, palette.ripple, 22f));
         boolean playing = snapshot != null && snapshot.isPlayingIntent();
         UiUtil.tintIcon(playPauseBtn, playing ? R.drawable.ic_pause : R.drawable.ic_play, palette.onPrimary);
 
         styleLoopToggleButton();
+
+        UiUtil.tintIcon(nextTrackBtn, R.drawable.ic_skip_next, palette.ink);
+        nextTrackBtn.setBackground(UiUtil.rippleRounded(context, palette.surfaceVariant, palette.ripple, 22f));
+        nextTrackBtn.setAlpha(canSkipTracks ? 1f : 0.38f);
+        nextTrackBtn.setEnabled(canSkipTracks);
         stylePitchSpeedPill();
         vocalMixPill.applyTheme(palette);
         accompProgressPill.setTextColor(palette.inkSecondary);
@@ -820,21 +888,37 @@ public final class PracticeViewController {
                 + " · " + String.format(Locale.US, "%.2f×", snapshot.speed));
         stylePitchSpeedPill();
 
-        if (hasAccompaniment) {
-            vocalMixPill.setVisibility(View.VISIBLE);
-            accompProgressPill.setVisibility(View.GONE);
-            vocalMixPill.setState(snapshot.vocalPercent(), snapshot.vocalSolo);
-        } else if (generatingPercent >= 0 && generatingPercent < 100) {
-            vocalMixPill.setVisibility(View.GONE);
-            accompProgressPill.setVisibility(View.VISIBLE);
-            accompProgressPill.setText(context.getString(R.string.practice_accomp_progress, 100, generatingPercent).replace("100% · ", ""));
-        } else {
-            vocalMixPill.setVisibility(View.GONE);
-            accompProgressPill.setVisibility(View.GONE);
-        }
+        lastGeneratingPercent = hasAccompaniment ? -1 : generatingPercent;
+        vocalMixPill.setVisibility(View.VISIBLE);
+        vocalMixPill.setState(snapshot.vocalPercent(), snapshot.vocalSolo, hasAccompaniment);
+        accompProgressPill.setVisibility(View.GONE);
 
         refreshTimelineAndLoopUi();
         updateLyricHighlight(true);
+    }
+
+    public void setCanSkipTracks(boolean canSkip) {
+        if (this.canSkipTracks == canSkip) return;
+        this.canSkipTracks = canSkip;
+        prevTrackBtn.setEnabled(canSkip);
+        nextTrackBtn.setEnabled(canSkip);
+        prevTrackBtn.setAlpha(canSkip ? 1f : 0.38f);
+        nextTrackBtn.setAlpha(canSkip ? 1f : 0.38f);
+    }
+
+    public void setPlaybackEndMode(PlaybackEndMode mode) {
+        this.playbackEndMode = mode == null ? PlaybackEndMode.STOP : mode;
+        styleEndModeButton();
+    }
+
+    private void styleEndModeButton() {
+        endModeBtn.setContentDescription(context.getString(
+                R.string.cd_playback_end_mode, context.getString(playbackEndMode.labelRes)));
+        if (palette == null) return;
+        boolean highlighted = playbackEndMode != PlaybackEndMode.STOP;
+        UiUtil.tintIcon(endModeBtn, playbackEndMode.iconRes, highlighted ? palette.primary : palette.inkSecondary);
+        endModeBtn.setBackground(UiUtil.rippleRounded(
+                context, highlighted ? palette.surfaceAccentTint : palette.surfaceVariant, palette.ripple, 18f));
     }
 
     public void showToastPill(String text, boolean isError) {
@@ -1031,7 +1115,11 @@ public final class PracticeViewController {
         } else {
             timeline.setLoopBounds(-1f, -1f, false);
             lyricsAdapter.setActiveLoopMs(-1, -1, false);
-            timeLoopBadge.setText("");
+            if (lastGeneratingPercent >= 0 && lastGeneratingPercent < 100) {
+                timeLoopBadge.setText(context.getString(R.string.practice_accomp_generating_short, lastGeneratingPercent));
+            } else {
+                timeLoopBadge.setText("");
+            }
         }
         styleLoopToggleButton();
     }
@@ -1041,7 +1129,7 @@ public final class PracticeViewController {
         boolean enabled = snapshot != null && snapshot.loopEnabled;
         UiUtil.tintIcon(loopBtn, R.drawable.ic_loop, enabled ? palette.onPrimary : palette.ink);
         loopBtn.setBackground(UiUtil.rippleRounded(
-                context, enabled ? palette.primary : palette.surfaceVariant, palette.ripple, 26f));
+                context, enabled ? palette.primary : palette.surfaceVariant, palette.ripple, 24f));
     }
 
     private int lastPitchSpeedState = -1;

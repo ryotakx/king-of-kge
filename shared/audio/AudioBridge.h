@@ -41,6 +41,10 @@ typedef bool (*KDemucsProgress)(uint64_t completed, uint64_t total, void* contex
 bool kAudioGenerateAccompaniment(const char* runtime, const char* model, const char* original,
                                  const char* destination, KDemucsProgress progress, void* context,
                                  char* error, uint32_t errorCapacity);
+bool kAudioGenerateAccompanimentForModel(const char* runtime, const char* model, const char* modelId,
+                                         const char* original, const char* destination,
+                                         KDemucsProgress progress, void* context,
+                                         char* error, uint32_t errorCapacity);
 
 #ifdef __cplusplus
 }

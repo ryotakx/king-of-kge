@@ -31,6 +31,8 @@ public final class VocalMixPillView extends LinearLayout {
 
     private ThemePalette palette;
     private int vocalPercent = 100;
+    private boolean vocalSolo = false;
+    private boolean hasAccompaniment = true;
     private Listener listener;
 
     public VocalMixPillView(Context context) {
@@ -49,7 +51,12 @@ public final class VocalMixPillView extends LinearLayout {
         cycleBtn.setPadding(UiUtil.dp(context, 10), 0, UiUtil.dp(context, 6), 0);
         cycleBtn.setOnClickListener(v -> {
             UiUtil.hapticTick(v);
-            if (listener != null) listener.onQuickCycle();
+            if (listener == null) return;
+            if (!hasAccompaniment) {
+                listener.onOpenMixSheet();
+            } else {
+                listener.onQuickCycle();
+            }
         });
         UiUtil.attachSpringPress(cycleBtn);
         addView(cycleBtn, new LayoutParams(0, LayoutParams.MATCH_PARENT, 1f));
@@ -81,15 +88,24 @@ public final class VocalMixPillView extends LinearLayout {
     }
 
     public void setState(int vocalPercent, boolean vocalSolo) {
-        int clamped = VocalMixHelper.clampVocalPercent(vocalPercent);
-        if (this.vocalPercent == clamped && this.vocalSolo == vocalSolo && cycleBtn.getText().length() > 0) return;
+        setState(vocalPercent, vocalSolo, true);
+    }
+
+    public void setState(int vocalPercent, boolean vocalSolo, boolean hasAccompaniment) {
+        int clamped = hasAccompaniment ? VocalMixHelper.clampVocalPercent(vocalPercent) : 100;
+        boolean effectiveSolo = hasAccompaniment && vocalSolo;
+        if (this.vocalPercent == clamped
+                && this.vocalSolo == effectiveSolo
+                && this.hasAccompaniment == hasAccompaniment
+                && cycleBtn.getText().length() > 0) {
+            return;
+        }
         this.vocalPercent = clamped;
-        this.vocalSolo = vocalSolo;
+        this.vocalSolo = effectiveSolo;
+        this.hasAccompaniment = hasAccompaniment;
         updateLabel();
         applyStyle();
     }
-
-    private boolean vocalSolo = false;
 
     public void applyTheme(ThemePalette palette) {
         this.palette = palette;

@@ -344,7 +344,7 @@
 "err.audio.decode_empty" = "音频解码结果为空。";
 "err.audio.decode_original" = "无法解码原曲。";
 "err.audio.corrupt" = "音频数据损坏或尚未下载完成。";
-"err.accomp.missing_model" = "安装包缺少伴奏模型。";
+"err.accomp.missing_model" = "尚未下载 HT-Demucs 伴奏模型，请先在设置中下载。";
 "err.accomp.failed" = "伴奏生成失败。\n%@";
 "err.accomp.invalid_flac" = "伴奏必须是有效的 FLAC，且采样率、声道与总帧数须匹配原曲。";
 "err.track.removed" = "曲目已移除。";
@@ -358,3 +358,48 @@
 "err.playback.open_accompaniment" = "无法读取此曲目的伴奏。";
 "err.playback.configure" = "无法设置播放区间。";
 "err.playback.read_data" = "读取音频数据失败。";
+
+"playback.end_mode.stop" = "播完停止";
+"playback.end_mode.repeat_one" = "单曲循环";
+"playback.end_mode.sequence" = "顺序连播";
+"playback.status.no_other_track" = "当前列表没有其他歌曲可切换";
+"cd.playback_end_mode" = "播完模式：%@";
+"cd.prev_track" = "上一首";
+"cd.next_track" = "下一首";
+
+"library.importing" = "正在导入曲库…";
+"library.import.partial_errors" = "已导入 %ld 首，已存在 %ld 首，另有 %ld 个文件未导入：";
+"track.badge.accomp_generating" = "伴奏 %ld%%";
+"track.badge.accomp_failed" = "生成失败";
+"track.badge.lyrics" = "词";
+
+"model.ht.title" = "伴奏模型 (HT-Demucs)";
+"model.ht.desc" = "本地 AI 人声分离模型，仅在手机端使用；覆盖安装保留";
+"model.status.ready_size" = "已就绪 · %@";
+"model.status.missing" = "未下载";
+"model.status.downloading_pct" = "下载中 %ld%%";
+"model.download.bytes_progress" = "正在下载模型：%@ / %@";
+"model.download.bytes_only" = "正在下载模型：%@";
+"model.action.download_ht" = "下载 HT-Demucs 模型 (~158 MB)";
+"model.action.cancel" = "取消下载";
+"model.action.delete" = "删除本地模型";
+"model.status.verifying" = "正在校验…";
+"model.desc.verifying" = "正在验证模型 SHA-256 完整性…";
+"model.err.untrusted_url" = "模型下载地址不受信任";
+"model.err.too_large" = "模型文件大小超出预期限制";
+"model.err.checksum" = "模型 SHA-256 校验未通过，已自动清理";
+"model.toast.download_first" = "请先下载 HT-Demucs 模型，再开启或生成伴奏";
+"model.toast.ready" = "HT-Demucs 模型已就绪";
+"model.toast.deleted" = "已删除本地伴奏模型";
+"model.delete.title" = "删除本地伴奏模型？";
+"model.delete.message" = "将删除本地 HT-Demucs 模型文件，并关闭后台自动生成伴奏；已生成的曲目伴奏不受影响。";
+
+"mix.banner.generating_title" = "正在生成伴奏 · %ld%%";
+"mix.banner.generating_desc" = "生成完成后将自动解锁半开麦与纯伴奏";
+"mix.banner.no_model_title" = "当前无伴奏（未下载模型）";
+"mix.banner.no_model_desc" = "当前仅可播放原唱，需先在设置中下载伴奏模型或直接导入本地伴奏";
+"mix.banner.no_accomp_title" = "当前歌曲暂无伴奏";
+"mix.banner.no_accomp_desc" = "当前仅可播放原唱，可立即生成伴奏或导入本地伴奏";
+"action.go_download_model" = "去下载模型";
+"action.generate_accomp" = "生成伴奏";
+"action.import_accomp" = "导入伴奏";

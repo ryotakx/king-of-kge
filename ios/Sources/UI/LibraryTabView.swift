@@ -17,6 +17,19 @@ struct LibraryTabView: View {
                     .padding(.top, 10)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
+            if app.busy {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(L("library.importing"))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(palette.secondary)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.surfaceVariant, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.top, 8)
+            }
             filterAndSortRow
                 .padding(.top, 10)
                 .padding(.bottom, 10)
@@ -185,6 +198,9 @@ struct LibraryTabView: View {
                             song: song,
                             isCurrent: app.currentSong?.id == song.id,
                             isPlaying: app.currentSong?.id == song.id && app.player.active,
+                            isGenerating: app.generating == song.id,
+                            generationProgress: app.generationProgress,
+                            generationFailed: app.generationFailures[song.id] != nil,
                             palette: palette,
                             onSelect: {
                                 Haptics.tick()
@@ -267,6 +283,9 @@ private struct TrackRowCard: View {
     let song: Song
     let isCurrent: Bool
     let isPlaying: Bool
+    let isGenerating: Bool
+    let generationProgress: Double
+    let generationFailed: Bool
     let palette: Palette
     let onSelect: () -> Void
     let onMore: () -> Void
@@ -338,10 +357,18 @@ private struct TrackRowCard: View {
     @ViewBuilder
     private var badgesRow: some View {
         let tuned = trackTuningSummary(pitch: song.practice.pitch, speed: song.practice.speed)
-        if song.accompaniment != nil || !tuned.isEmpty || song.practice.enabled {
+        if song.accompaniment != nil || isGenerating || generationFailed || song.lyrics != nil || !tuned.isEmpty || song.practice.enabled {
             HStack(spacing: 5) {
                 if song.accompaniment != nil {
                     badge(L("track.badge.accompaniment"), bg: palette.tint, fg: palette.primary)
+                } else if isGenerating {
+                    let pct = min(99, max(0, Int((generationProgress * 100.0).rounded())))
+                    badge(L("track.badge.accomp_generating", pct), bg: palette.tint, fg: palette.primary)
+                } else if generationFailed {
+                    badge(L("track.badge.accomp_failed"), bg: palette.dangerTint, fg: palette.danger)
+                }
+                if song.lyrics != nil {
+                    badge(L("track.badge.lyrics"), bg: palette.surfaceVariant, fg: palette.secondary)
                 }
                 if !tuned.isEmpty {
                     badge(tuned, bg: palette.surfaceVariant, fg: palette.secondary)

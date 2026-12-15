@@ -22,6 +22,10 @@ struct RootView: View {
         app.currentSong == nil ? 96 : 172
     }
 
+    private var shouldKeepScreenAwakeForPractice: Bool {
+        scenePhase == .active && app.practiceExpanded && app.player.active
+    }
+
     var body: some View {
         ZStack {
             Group {
@@ -120,6 +124,21 @@ struct RootView: View {
         .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86), value: app.practiceExpanded)
         .task {
             await app.restore()
+        }
+        .onChange(of: shouldKeepScreenAwakeForPractice, initial: true) { _, keepAwake in
+            IdleTimerCoordinator.shared.set(.practicePlayback, active: keepAwake)
+        }
+        .onChange(of: app.canSkipTracks, initial: true) { _, _ in
+            app.syncSkipCommands()
+        }
+        .onChange(of: app.modelManager.hasAnyReadyModel) { wasReady, isReady in
+            if !wasReady && isReady {
+                app.onModelReady()
+                app.showToast(L("model.toast.ready"))
+            }
+        }
+        .onDisappear {
+            IdleTimerCoordinator.shared.set(.practicePlayback, active: false)
         }
         .onReceive(saveTick) { _ in
             Task { await app.remember() }

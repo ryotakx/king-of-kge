@@ -1,7 +1,7 @@
 # 系统与构建时自动下载的本地依赖/模型
 .DS_Store
 /.tools/
-/android/app/src/main/assets/models/htdemucs.onnx
+*.onnx
 
 # Android 构建与本机配置
 /.idea/
@@ -27,6 +27,16 @@ xcuserdata/
 *.xcarchive/
 *.dmg
 *.ipa
+
+# Windows (Tauri v2 / Vite) 构建产物
+/windows/node_modules/
+/windows/dist/
+/windows/src-tauri/target/
+/windows/src-tauri/kareoke-core/target/
+/windows/src-tauri/resources/
+/windows/src-tauri/gen/
+*.exe
+*.msi
 
 # 本机环境、签名和运行产物
 __pycache__/

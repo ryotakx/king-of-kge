@@ -1,0 +1,58 @@
+name: Windows Build & Verify
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Prepare native audio deps (.tools)
+        shell: bash
+        run: ./deploy.sh prepare
+
+      - name: Prepare ONNX Runtime 1.23.2 (Windows x64)
+        shell: pwsh
+        run: ./windows/prepare-onnxruntime.ps1
+
+      - name: Run kareoke-core Rust + C++ tests
+        shell: pwsh
+        run: cargo test --manifest-path windows/src-tauri/kareoke-core/Cargo.toml
+
+      - name: Install, check, test frontend and build NSIS installer
+        shell: pwsh
+        run: |
+          Push-Location windows
+          npm ci
+          npx tsc --noEmit
+          npm test
+          Pop-Location
+          ./windows/build.ps1 -SkipFrontendInstall -SkipTests
+
+      - name: Verify zero .onnx files bundled
+        shell: pwsh
+        run: |
+          $onnx = Get-ChildItem -Path windows/src-tauri/target/release/bundle -Recurse -Filter "*.onnx" -ErrorAction SilentlyContinue
+          if ($onnx) { throw "Unexpected .onnx file in bundle output!" }
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KingOfKge-Windows-x64-Setup
+          path: |
+            windows/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error

@@ -1,8 +1,50 @@
 import AVFoundation
 import Foundation
+import IOKit.pwr_mgt
 import KareokeCore
 import MediaPlayer
 import Observation
+
+private final class DisplaySleepInhibitor: @unchecked Sendable {
+    private let lock = NSLock()
+    private var assertionID: IOPMAssertionID = 0
+    private var holding = false
+
+    func setActive(_ active: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        if active == holding { return }
+        if active {
+            var newID: IOPMAssertionID = 0
+            let status = IOPMAssertionCreateWithName(
+                kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+                IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                "KingOfKge Practice Playback" as CFString,
+                &newID
+            )
+            if status == kIOReturnSuccess {
+                assertionID = newID
+                holding = true
+            }
+        } else if holding {
+            IOPMAssertionRelease(assertionID)
+            assertionID = 0
+            holding = false
+        }
+    }
+
+    deinit {
+        lock.lock()
+        let shouldRelease = holding
+        let currentID = assertionID
+        holding = false
+        assertionID = 0
+        lock.unlock()
+        if shouldRelease {
+            IOPMAssertionRelease(currentID)
+        }
+    }
+}
 
 private final class AudioRing: @unchecked Sendable {
     let pointer: OpaquePointer
@@ -134,12 +176,23 @@ private final class AudioSegment: @unchecked Sendable {
     private(set) var playing = false
     private(set) var waiting = false
     private(set) var completed = 0
+    var endMode: PlaybackEndMode = PlaybackEndMode.load() {
+        didSet {
+            if oldValue != endMode {
+                endMode.save()
+            }
+        }
+    }
     var failure: String?
+    @ObservationIgnored var onSkipTrack: ((Int) -> Void)?
+    @ObservationIgnored var onTrackCompleted: (() -> Void)?
     @ObservationIgnored private var segment: AudioSegment?
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var clock: Timer?
     @ObservationIgnored private var pending: Task<Void, Never>?
     @ObservationIgnored private var configObserver: NSObjectProtocol?
+    @ObservationIgnored private var canSkipTracks = false
+    @ObservationIgnored private let displaySleepInhibitor = DisplaySleepInhibitor()
 
     var active: Bool { playing || waiting }
 
@@ -151,6 +204,10 @@ private final class AudioSegment: @unchecked Sendable {
         stopSegment()
         self.track = track
         practice = track.song.practice
+        if track.accompaniment == nil {
+            practice.mix = 0
+            practice.vocalSolo = false
+        }
         completed = 0
         updateNowPlaying()
         if autoplay { replay() }
@@ -228,13 +285,22 @@ private final class AudioSegment: @unchecked Sendable {
     }
 
     func mix(_ value: Double) {
+        guard track?.accompaniment != nil else { return }
         practice.mix = value
         segment?.setMix(value)
     }
 
     func vocalSolo(_ enabled: Bool) {
+        guard track?.accompaniment != nil else { return }
         practice.vocalSolo = enabled
         segment?.setVocalSolo(enabled)
+    }
+
+    func setCanSkipTracks(_ enabled: Bool) {
+        canSkipTracks = enabled
+        let center = MPRemoteCommandCenter.shared()
+        center.previousTrackCommand.isEnabled = enabled
+        center.nextTrackCommand.isEnabled = enabled
     }
 
     func setRange(a: UInt64, b: UInt64) {
@@ -323,6 +389,7 @@ private final class AudioSegment: @unchecked Sendable {
         segment = nil
         waiting = false
         playing = false
+        displaySleepInhibitor.setActive(false)
     }
 
     private func play(from frame: UInt64, includesA: Bool? = nil) {
@@ -350,6 +417,7 @@ private final class AudioSegment: @unchecked Sendable {
                 self.complete(current, succeeded: succeeded, includesA: includesA ?? current.includesA)
             }
             playing = true
+            displaySleepInhibitor.setActive(true)
             updateNowPlaying()
             clock = Timer.scheduledTimer(withTimeInterval: 0.04, repeats: true) { [weak self, weak current] _ in
                 Task { @MainActor in
@@ -373,7 +441,15 @@ private final class AudioSegment: @unchecked Sendable {
             return
         }
         guard practice.enabled, let song = track?.song else {
-            updateNowPlaying()
+            switch endMode {
+            case .stop:
+                updateNowPlaying()
+            case .repeatOne:
+                play(from: 0)
+            case .sequence:
+                updateNowPlaying()
+                onTrackCompleted?()
+            }
             return
         }
         if includesA { completed += 1 }
@@ -383,6 +459,7 @@ private final class AudioSegment: @unchecked Sendable {
         }
         if practice.gap == 0 { play(from: practice.start(rate: song.rate)); return }
         waiting = true
+        displaySleepInhibitor.setActive(true)
         updateNowPlaying()
         let expected = generation
         pending = Task { [weak self] in
@@ -426,6 +503,20 @@ private final class AudioSegment: @unchecked Sendable {
                 guard let self, let song = self.track?.song else { return }
                 let targetFrame = UInt64(max(0, posEvent.positionTime) * Double(max(1, song.rate)))
                 self.seek(targetFrame)
+            }
+            return .success
+        }
+        center.previousTrackCommand.isEnabled = canSkipTracks
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                self?.onSkipTrack?(-1)
+            }
+            return .success
+        }
+        center.nextTrackCommand.isEnabled = canSkipTracks
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                self?.onSkipTrack?(1)
             }
             return .success
         }

@@ -29,6 +29,7 @@ import java.util.concurrent.Executors;
 
 public final class AccompanimentJobs extends JobService {
     static final String READY = "dev.kareoke.prototype.action.ACCOMPANIMENT_READY";
+    static final String FAILED = "dev.kareoke.prototype.action.ACCOMPANIMENT_FAILED";
     static final String TRACK_ID = "trackId";
     private static final String TAG = "KareokeAccompaniment";
     private static final int JOB_ID = 51987;
@@ -86,6 +87,7 @@ public final class AccompanimentJobs extends JobService {
     }
 
     public static boolean autoEnabled(Context context) {
+        if (!AccompanimentModelStore.hasReadyModel(context)) return false;
         File state = autoStateFile(context);
         if (state.isFile()) {
             try {
@@ -95,22 +97,33 @@ public final class AccompanimentJobs extends JobService {
             }
         }
         return context.getSharedPreferences("accompaniment-settings", Context.MODE_PRIVATE)
-                .getBoolean("auto_generate", true);
+                .getBoolean("auto_generate", false);
     }
 
     public static synchronized void setAutoEnabled(Context context, boolean enabled) {
-        writeAtomicUtf8(autoStateFile(context), enabled ? "1" : "0");
+        boolean effective = enabled && AccompanimentModelStore.hasReadyModel(context);
+        writeAtomicUtf8(autoStateFile(context), effective ? "1" : "0");
         context.getSharedPreferences("accompaniment-settings", Context.MODE_PRIVATE).edit()
-                .putBoolean("auto_generate", enabled).commit();
-        if (enabled) request(context);
-        else {
+                .putBoolean("auto_generate", effective).commit();
+        if (effective) {
+            AccompanimentModelStore.clearAllTrackFailures(context);
+            request(context);
+        } else {
             JobScheduler scheduler = context.getSystemService(JobScheduler.class);
             if (scheduler != null) scheduler.cancel(JOB_ID);
         }
     }
 
+    static synchronized void cancelAll(Context context) {
+        File priority = priorityTrackFile(context);
+        if (priority.isFile()) priority.delete();
+        JobScheduler scheduler = context.getSystemService(JobScheduler.class);
+        if (scheduler != null) scheduler.cancel(JOB_ID);
+    }
+
     static synchronized void request(Context context) {
         if (computerTransferActive || isTransferMarkerActive(context)) return;
+        if (!AccompanimentModelStore.hasReadyModel(context)) return;
         if (!autoEnabled(context) && !hasPriorityTrack(context)) return;
         JobScheduler scheduler = context.getSystemService(JobScheduler.class);
         if (scheduler == null) return;
@@ -131,6 +144,8 @@ public final class AccompanimentJobs extends JobService {
 
     static synchronized void requestTrack(Context context, String trackId) {
         if (trackId == null || trackId.isBlank()) return;
+        if (!AccompanimentModelStore.hasReadyModel(context)) return;
+        AccompanimentModelStore.clearTrackFailed(context, trackId);
         writeAtomicUtf8(priorityTrackFile(context), trackId);
         request(context);
     }
@@ -182,7 +197,9 @@ public final class AccompanimentJobs extends JobService {
 
     @Override public boolean onStartJob(JobParameters parameters) {
         LocaleUtil.init(this);
+        AccompanimentModelStore.migrateLegacyIfPresent(this);
         if (isTransferMarkerActive(this)) return false;
+        if (!AccompanimentModelStore.hasReadyModel(this)) return false;
         if (!autoEnabled(this) && !hasPriorityTrack(this)) return false;
         running = parameters;
         worker.execute(() -> run(parameters));
@@ -269,6 +286,7 @@ public final class AccompanimentJobs extends JobService {
         AudioDecoder.Result source = null;
         try {
             Log.i(TAG, "generation started track=" + track.id + " rate=" + track.sampleRate);
+            AccompanimentModelStore.clearTrackFailed(this, track.id);
             AccompanimentProgress.write(this, track.id, 0);
             staging = library.generationFile(track);
             source = library.prepareForGeneration(track);
@@ -287,7 +305,12 @@ public final class AccompanimentJobs extends JobService {
             return false;
         } catch (Exception error) {
             Log.w(TAG, "generation failed track=" + track.id, error);
-            return previous + 1 >= MAX_ATTEMPTS;
+            boolean exhausted = previous + 1 >= MAX_ATTEMPTS;
+            if (exhausted) {
+                AccompanimentModelStore.markTrackFailed(this, track.id, error.getMessage());
+                notifyFailed(this, track.id);
+            }
+            return exhausted;
         } finally {
             AccompanimentProgress.clear(this);
             if (staging != null && staging.isFile() && !staging.delete()) staging.deleteOnExit();
@@ -306,6 +329,11 @@ public final class AccompanimentJobs extends JobService {
 
     static void notifyReady(Context context, String trackId) {
         context.sendBroadcast(new Intent(READY).setPackage(context.getPackageName()).putExtra(TRACK_ID, trackId),
+                permission(context));
+    }
+
+    static void notifyFailed(Context context, String trackId) {
+        context.sendBroadcast(new Intent(FAILED).setPackage(context.getPackageName()).putExtra(TRACK_ID, trackId),
                 permission(context));
     }
 }

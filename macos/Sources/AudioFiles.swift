@@ -36,11 +36,13 @@ private let separationQueue = DispatchQueue(label: "io.github.ryotakx.kingofkge.
 
 func generateAccompaniment(
     _ track: PlayableSong,
+    modelURL: URL,
+    modelID: String = AccompanimentModelID.htDemucs.rawValue,
     at output: URL,
     cancelFlag: CancellationFlag? = nil,
     update: @escaping (Double) -> Void
 ) throws {
-    guard let model = Bundle.main.url(forResource: "htdemucs", withExtension: "onnx"),
+    guard FileManager.default.fileExists(atPath: modelURL.path),
           let runtime = Bundle.main.privateFrameworksURL?.appendingPathComponent("libonnxruntime.dylib"),
           FileManager.default.fileExists(atPath: runtime.path) else {
         throw LibraryError(LBG("err.accomp.missing_model_mac"))
@@ -48,9 +50,10 @@ func generateAccompaniment(
     let progress = AccompanimentProgress(update, cancelFlag: cancelFlag)
     var message = [CChar](repeating: 0, count: 512)
     let success = withExtendedLifetime(progress) {
-        kAudioGenerateAccompaniment(
+        kAudioGenerateAccompanimentForModel(
             runtime.path,
-            model.path,
+            modelURL.path,
+            modelID,
             track.audio.path,
             output.path,
             { completed, total, raw in
@@ -80,6 +83,8 @@ func generateAccompaniment(
 
 func generateAccompanimentAsync(
     _ track: PlayableSong,
+    modelURL: URL,
+    modelID: String = AccompanimentModelID.htDemucs.rawValue,
     at output: URL,
     update: @escaping @Sendable (Double) -> Void
 ) async throws {
@@ -88,7 +93,14 @@ func generateAccompanimentAsync(
         try await withCheckedThrowingContinuation { continuation in
             separationQueue.async {
                 do {
-                    try generateAccompaniment(track, at: output, cancelFlag: flag, update: update)
+                    try generateAccompaniment(
+                        track,
+                        modelURL: modelURL,
+                        modelID: modelID,
+                        at: output,
+                        cancelFlag: flag,
+                        update: update
+                    )
                     continuation.resume()
                 } catch {
                     continuation.resume(throwing: error)

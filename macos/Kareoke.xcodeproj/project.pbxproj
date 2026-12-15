@@ -6,8 +6,6 @@
 	objects = {
 		940D5CA08BBEA2F2D26F0600 /* vocal_separation.cpp */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = "../android/app/src/main/cpp/vocal_separation.cpp"; sourceTree = SOURCE_ROOT; };
 		F43C044DC77D38251E7E1C03 /* vocal_separation.cpp */ = { isa = PBXBuildFile; fileRef = 940D5CA08BBEA2F2D26F0600 /* vocal_separation.cpp */; };
-		09A2179ED65856D9D9B6053E /* htdemucs.onnx */ = { isa = PBXFileReference; lastKnownFileType = file; path = "../android/app/src/main/assets/models/htdemucs.onnx"; sourceTree = SOURCE_ROOT; };
-		82B1F8C23E2E9F1A27F3E4EA /* htdemucs.onnx */ = { isa = PBXBuildFile; fileRef = 09A2179ED65856D9D9B6053E /* htdemucs.onnx */; };
 		4277D16E1AE3B6B644C10A85 /* libonnxruntime.dylib */ = { isa = PBXFileReference; lastKnownFileType = compiled.mach-o.dylib; path = "../.tools/onnxruntime-macos-1.23.2/libonnxruntime.dylib"; sourceTree = SOURCE_ROOT; };
 		0D0B0025606C2BAA19800824 /* libonnxruntime.dylib */ = { isa = PBXBuildFile; fileRef = 4277D16E1AE3B6B644C10A85 /* libonnxruntime.dylib */; settings = { ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		5C1AA57FCD6F1C2C0A12719D /* Copy runtime */ = { isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 10; files = (0D0B0025606C2BAA19800824 /* libonnxruntime.dylib */); name = "Copy runtime"; runOnlyForDeploymentPostprocessing = 0; };
@@ -101,7 +99,6 @@
 				A10100030000000000000001 /* InfoPlist.strings */,
 				069A48ACE7899911A999CD69 /* ONNXRuntime-ThirdPartyNotices.txt */,
 				8D5457CF3025DB9EF036D788 /* ONNXRuntime-LICENSE.txt */,
-				09A2179ED65856D9D9B6053E /* htdemucs.onnx */,
 				6EDDDDF692FB46418C130001 /* htdemucs-MIT.txt */,
 				F1A6A20547C3F35CEF52B505 /* AppIcon.icns */,
 				79C0BAD27FF5BB5AEEE8DABD /* COPYING */,
@@ -149,7 +146,6 @@
 				A10100030000000000000002 /* InfoPlist.strings in Resources */,
 				00B041530CB213A9F9A680A2 /* ONNXRuntime-ThirdPartyNotices.txt */,
 				FE26154B2085F3BD5837B1FE /* ONNXRuntime-LICENSE.txt */,
-				82B1F8C23E2E9F1A27F3E4EA /* htdemucs.onnx */,
 				6EDDDDF692FB46418C130002 /* htdemucs-MIT.txt in Resources */,
 				8DC2F76995ED83FCD01C2ACA /* AppIcon.icns */,
 				909837B4372F1243A1374A30 /* COPYING */,
@@ -206,7 +202,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				HEADER_SEARCH_PATHS = ("$(SRCROOT)/../shared/audio", "$(SRCROOT)/../android/app/src/main/cpp", "$(SRCROOT)/../.tools/onnxruntime-macos-1.23.2/include", "$(SRCROOT)/../.tools/rubberband", "$(SRCROOT)/../.tools/dr_libs");
 				SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/../shared/audio/AudioBridge.h";
-				OTHER_LDFLAGS = ("-lc++", "-lsqlite3", "-framework", Accelerate, "-framework", AudioToolbox, "-framework", MediaPlayer);
+				OTHER_LDFLAGS = ("-lc++", "-lsqlite3", "-framework", Accelerate, "-framework", AudioToolbox, "-framework", IOKit, "-framework", MediaPlayer);
 			}; };
 		0C7854B7F0F4AAE32DD142EE /* Target Release */ = { isa = XCBuildConfiguration; name = Release; buildSettings = {
 				PRODUCT_NAME = "K歌之王";
@@ -221,7 +217,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				HEADER_SEARCH_PATHS = ("$(SRCROOT)/../shared/audio", "$(SRCROOT)/../android/app/src/main/cpp", "$(SRCROOT)/../.tools/onnxruntime-macos-1.23.2/include", "$(SRCROOT)/../.tools/rubberband", "$(SRCROOT)/../.tools/dr_libs");
 				SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/../shared/audio/AudioBridge.h";
-				OTHER_LDFLAGS = ("-lc++", "-lsqlite3", "-framework", Accelerate, "-framework", AudioToolbox, "-framework", MediaPlayer);
+				OTHER_LDFLAGS = ("-lc++", "-lsqlite3", "-framework", Accelerate, "-framework", AudioToolbox, "-framework", IOKit, "-framework", MediaPlayer);
 			}; };
 		27F3C0AAF6F08F862DEBCDD0 /* Target */ = { isa = XCConfigurationList; buildConfigurations = (
 				7B20C6458BFD92E3BF6B22FE /* Target Debug */,

@@ -1,8 +1,10 @@
 package dev.kareoke.prototype;
 
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -20,13 +22,17 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AppCompatDelegate;
+import androidx.core.content.ContextCompat;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import dev.kareoke.prototype.ui.ThemePalette;
 import dev.kareoke.prototype.ui.UiUtil;
@@ -49,6 +55,7 @@ import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class MainActivity extends AppCompatActivity implements PlaybackService.Listener {
     private static final int SELECT_FLAC = 1;
@@ -98,12 +105,18 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     private PracticeViewController practiceView;
     private MiniPlayerBar miniPlayer;
     private FloatingNavBar floatingNav;
+    private TextView globalStatusPill;
     private int currentTab = 0;
 
     private PitchSpeedSheet activePitchSpeedSheet;
     private VocalMixSheet activeVocalMixSheet;
+    private LoopControlSheet activeLoopSheet;
     private TransferSheet activeTransferSheet;
     private BottomSheetDialog activeUpdateDialog;
+    private PlaybackEndMode playbackEndMode = PlaybackEndMode.STOP;
+    private AtomicBoolean activeModelDownloadCancel;
+    private boolean modelDownloadInFlight = false;
+    private boolean accompanimentReceiverRegistered = false;
 
     private File track;
     private int currentPitch = 0;
@@ -127,6 +140,33 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     private boolean resumed = false;
     private int accompanimentRefreshGeneration = 0;
     private int activeTrackGeneratingPercent = -1;
+    private final Runnable hideGlobalStatusPill = () -> {
+        if (globalStatusPill == null) return;
+        globalStatusPill.animate().alpha(0f).setDuration(220)
+                .withEndAction(() -> globalStatusPill.setVisibility(View.GONE)).start();
+    };
+    private final BroadcastReceiver accompanimentReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (isDestroyed() || intent == null) return;
+            String action = intent.getAction();
+            String trackId = intent.getStringExtra(AccompanimentJobs.TRACK_ID);
+            if (AccompanimentJobs.READY.equals(action)) {
+                if (currentTrackEntity != null && currentTrackEntity.id.equals(trackId)) {
+                    activeTrackGeneratingPercent = -1;
+                }
+                refreshLibrary();
+                refreshStorageSummary();
+                updateAccompanimentRefresh();
+            } else if (AccompanimentJobs.FAILED.equals(action)) {
+                if (currentTrackEntity != null && currentTrackEntity.id.equals(trackId)) {
+                    activeTrackGeneratingPercent = -1;
+                }
+                refreshLibrary();
+                updateAccompanimentRefresh();
+                showStatus(getString(R.string.msg_accomp_failed_general));
+            }
+        }
+    };
     private final Runnable refreshAccompaniment = this::refreshAccompanimentOverview;
     private final Runnable refreshAfterSync = () -> {
         if (isDestroyed()) return;
@@ -169,6 +209,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             controller = binder.getService();
             bound = true;
             controller.setListener(MainActivity.this);
+            controller.setPlaybackEndMode(playbackEndMode);
+            if (libraryView != null) controller.setCanSkipTracks(libraryView.canSkipTracks());
             if (currentTrackEntity != null) {
                 controller.setTrackMetadata(currentTrackEntity.title, currentTrackEntity.artist);
             }
@@ -183,6 +225,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
     @Override public void onCreate(Bundle state) {
         LocaleUtil.init(this);
+        playbackEndMode = PlaybackEndMode.load(this);
         appTheme = AppTheme.fromPreference(getPreferences(MODE_PRIVATE)
                 .getString(AppTheme.PREFERENCE_KEY, null));
         nightMode = ThemePalette.NightMode.fromPreference(getPreferences(MODE_PRIVATE)
@@ -209,6 +252,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             @Override public void handleOnBackPressed() {
                 if (practiceView.isVisible()) {
                     practiceView.hide(true);
+                    updateKeepScreenOn();
+                    refreshLibrary();
                 } else if (currentTab == 1) {
                     selectTab(0, true);
                 } else {
@@ -221,6 +266,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         library = new LibraryRepository(this);
         DevicePairing.observeLibrary(peerLibraryChanged);
         AutoLyricsCoordinator.get(this).addListener(autoLyricsListener);
+        registerAccompanimentReceiver();
+        runStartupModelMigration();
         if (currentTab == 1) refreshStorageSummary();
         loadLibrary();
         AccompanimentJobs.request(this);
@@ -322,6 +369,17 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
                     @Override public void onDevicePairing() { showDevicePairing(); }
 
+                    @Override public void onDownloadModelRequested() { startModelDownload(); }
+
+                    @Override public void onCancelModelDownloadRequested() { cancelModelDownload(); }
+
+                    @Override public void onDeleteModelRequested() { confirmDeleteModel(); }
+
+                    @Override public void onRequireModelBeforeAutoAccompaniment() {
+                        showStatus(getString(R.string.msg_download_model_first));
+                        settingsView.scrollToAccompanimentCard();
+                    }
+
                     @Override public void onCheckUpdates() {
                         if (activeUpdateDialog != null && activeUpdateDialog.isShowing()) {
                             activeUpdateDialog.dismiss();
@@ -331,6 +389,20 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 });
         settingsView.getView().setVisibility(View.GONE);
         tabHost.addView(settingsView.getView(), new FrameLayout.LayoutParams(-1, -1));
+
+        // Floating top status pill for Library / Settings tabs
+        globalStatusPill = new TextView(this);
+        globalStatusPill.setTextSize(13f);
+        globalStatusPill.setGravity(Gravity.CENTER);
+        globalStatusPill.setPadding(UiUtil.dp(this, 16), UiUtil.dp(this, 10),
+                UiUtil.dp(this, 16), UiUtil.dp(this, 10));
+        globalStatusPill.setElevation(UiUtil.dpf(this, 6f));
+        globalStatusPill.setVisibility(View.GONE);
+        FrameLayout.LayoutParams statusLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        statusLp.topMargin = UiUtil.dp(this, 16);
+        statusLp.setMarginStart(UiUtil.dp(this, 24));
+        statusLp.setMarginEnd(UiUtil.dp(this, 24));
+        rootFrame.addView(globalStatusPill, statusLp);
 
         // Floating bottom overlay (MiniPlayerBar + FloatingNavBar)
         bottomOverlay = new LinearLayout(this);
@@ -359,6 +431,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         practiceView = new PracticeViewController(this, new PracticeViewController.Listener() {
             @Override public void onCollapseRequested() {
                 practiceView.hide(true);
+                updateKeepScreenOn();
                 refreshLibrary();
             }
 
@@ -379,6 +452,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 if (controller != null) controller.seekToFrame(frame);
             }
 
+            @Override public void onPrevTrackRequested() { skipTrack(-1); }
+            @Override public void onNextTrackRequested() { skipTrack(1); }
+            @Override public void onCyclePlaybackEndMode() { cyclePlaybackEndMode(); }
             @Override public void onReplayRequested() { replayCurrent(); }
             @Override public void onPlayPauseRequested() { togglePlayPause(); }
 
@@ -401,8 +477,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             @Override public void onOpenVocalMixSheet() { showVocalMixSheet(); }
 
             @Override public void onOpenAccompanimentSettings() {
-                practiceView.hide(true);
-                selectTab(1, true);
+                navigateToModelDownload();
             }
 
             @Override public void onApplyLineRangeLoop(long startFrame, long endFrame) {
@@ -414,6 +489,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 practiceView.showToastPill(getString(R.string.practice_selection_toast_applied), false);
             }
         });
+        practiceView.setPlaybackEndMode(playbackEndMode);
         rootFrame.addView(practiceView.getView(), new FrameLayout.LayoutParams(-1, -1));
     }
 
@@ -432,6 +508,12 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         practiceView.applyTheme(palette);
         miniPlayer.applyTheme(palette);
         floatingNav.applyTheme(palette);
+        if (globalStatusPill != null) {
+            globalStatusPill.setTextColor(palette.ink);
+            globalStatusPill.setBackground(UiUtil.roundedStroke(
+                    this, palette.surfaceElevated, palette.outlineSubtle, 1f, 18f));
+        }
+        refreshModelUi();
     }
 
     private void updateSystemBarAppearance(boolean lightBars) {
@@ -492,6 +574,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         if (currentTrackEntity == null) return;
         practiceView.setTrack(currentTrackEntity);
         practiceView.show(true);
+        updateKeepScreenOn();
         updateAccompanimentRefresh();
     }
 
@@ -542,25 +625,42 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     }
 
     private void showVocalMixSheet() {
-        if (!hasCurrentAccompaniment()) {
-            showError(getString(R.string.err_accomp_not_ready));
+        if (currentTrackEntity == null) {
+            showError(getString(R.string.err_select_song_first));
             return;
         }
         if (activeVocalMixSheet != null && activeVocalMixSheet.isShowing()) return;
-        int initialPercent = snapshot != null
+        boolean hasAccomp = hasCurrentAccompaniment();
+        boolean modelReady = AccompanimentModelStore.hasReadyModel(this);
+        int genPercent = hasAccomp ? -1 : activeTrackGeneratingPercent;
+        int initialPercent = hasAccomp && snapshot != null
                 ? snapshot.vocalPercent()
-                : VocalMixHelper.vocalPercentFromMix(currentAccompanimentMix);
-        boolean initialSolo = snapshot != null ? snapshot.vocalSolo : currentVocalSolo;
+                : (hasAccomp ? VocalMixHelper.vocalPercentFromMix(currentAccompanimentMix) : 100);
+        boolean initialSolo = hasAccomp && (snapshot != null ? snapshot.vocalSolo : currentVocalSolo);
         activeVocalMixSheet = VocalMixSheet.show(
-                this, palette, initialPercent, preferredHalfMicVocalPercent,
+                this, palette, hasAccomp, modelReady, genPercent,
+                initialPercent, preferredHalfMicVocalPercent,
                 initialSolo, snapshot != null && snapshot.isPlayingIntent(),
                 new VocalMixSheet.Listener() {
                     @Override public void onMixChanged(float accompanimentMix, boolean vocalSolo, boolean commit) {
+                        if (!hasCurrentAccompaniment()) return;
                         applyVocalMix(accompanimentMix, vocalSolo, commit);
                     }
 
                     @Override public void onTogglePlayPause() {
                         togglePlayPause();
+                    }
+
+                    @Override public void onGoToModelDownload() {
+                        navigateToModelDownload();
+                    }
+
+                    @Override public void onGenerateAccompaniment() {
+                        requestAccompanimentGeneration(currentTrackEntity);
+                    }
+
+                    @Override public void onImportAccompaniment() {
+                        chooseAccompaniment(currentTrackEntity);
                     }
                 });
     }
@@ -592,11 +692,16 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             showError(getString(R.string.err_select_song_first));
             return;
         }
-        LoopControlSheet.show(this, palette,
-                snapshot.durationFrames, snapshot.sampleRate, snapshot.positionFrames,
-                loopA, loopB, snapshot.loopEnabled,
+        if (activeLoopSheet != null && activeLoopSheet.isShowing()) return;
+        activeLoopSheet = LoopControlSheet.show(this, palette,
+                snapshot.durationFrames, snapshot.sampleRate,
+                () -> snapshot == null ? 0L : snapshot.positionFrames,
+                loopA, loopB, snapshot.loopEnabled, snapshot.isPlayingIntent(),
                 currentLeadSec, currentGapSec, currentTargetRounds,
                 new LoopControlSheet.Listener() {
+                    @Override public void onTogglePlayPause() {
+                        togglePlayPause();
+                    }
                     @Override public void onMarkersUpdated(long newA, long newB, boolean keepLoopRunning) {
                         loopA = newA;
                         loopB = newB;
@@ -774,8 +879,20 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
     private void requestAccompanimentGeneration(TrackEntity target) {
         if (target == null) return;
+        if (!AccompanimentModelStore.hasReadyModel(this)) {
+            showStatus(getString(R.string.msg_download_model_first));
+            if (activeVocalMixSheet != null && activeVocalMixSheet.isShowing()) {
+                activeVocalMixSheet.dismiss();
+            }
+            navigateToModelDownload();
+            return;
+        }
         AccompanimentJobs.requestTrack(this, target.id);
         showStatus(getString(R.string.msg_accomp_queued, target.title));
+        if (currentTrackEntity != null && target.id.equals(currentTrackEntity.id)) {
+            activeTrackGeneratingPercent = Math.max(0, activeTrackGeneratingPercent);
+        }
+        refreshVocalMixSheetState();
         updateAccompanimentRefresh();
     }
 
@@ -818,6 +935,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                             currentLyrics = null;
                             if (controller != null) controller.unload();
                             practiceView.hide(true);
+                            updateKeepScreenOn();
                             miniPlayer.update(null, null);
                             showStatus(getString(R.string.track_empty_deleted));
                         } else {
@@ -1018,7 +1136,6 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         if (trackChanged) refreshLibrary();
 
         String trackId = current.track.id;
-        showStatus(getString(R.string.msg_loading_audio));
         library.preparePlayback(current.track, new LibraryRepository.Callback<>() {
             @Override public void onResult(LibraryRepository.PlayableTrack playable) {
                 if (restoreId != restoreGeneration || controller == null || currentTrackEntity == null
@@ -1075,6 +1192,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 }
                 boolean playing = snapshot != null && snapshot.isPlayingIntent();
                 libraryView.setTracks(items, currentId, playing);
+                boolean canSkip = libraryView.canSkipTracks();
+                practiceView.setCanSkipTracks(canSkip);
+                if (controller != null) controller.setCanSkipTracks(canSkip);
             }
 
             @Override public void onError(String message) {
@@ -1390,6 +1510,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         currentVocalSolo = hasAccomp && current.vocalSolo;
         practiceView.updateState(current, hasAccomp, activeTrackGeneratingPercent);
         miniPlayer.update(currentTrackEntity, current);
+        updateKeepScreenOn();
 
         String currentId = currentTrackEntity == null ? null : currentTrackEntity.id;
         libraryView.setPlaybackActive(currentId, current.isPlayingIntent());
@@ -1397,12 +1518,17 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         if (activePitchSpeedSheet != null && activePitchSpeedSheet.isShowing()) {
             activePitchSpeedSheet.updatePlayState(current.isPlayingIntent());
         }
+        if (activeLoopSheet != null && activeLoopSheet.isShowing()) {
+            activeLoopSheet.updatePlayState(current.isPlayingIntent());
+        }
         if (activeVocalMixSheet != null && activeVocalMixSheet.isShowing()) {
-            if (!hasAccomp) {
-                activeVocalMixSheet.dismiss();
-            } else {
-                activeVocalMixSheet.updatePlayState(current.isPlayingIntent());
-            }
+            activeVocalMixSheet.updatePlayState(current.isPlayingIntent());
+            activeVocalMixSheet.updateAccompanimentState(
+                    hasAccomp,
+                    AccompanimentModelStore.hasReadyModel(this),
+                    hasAccomp ? -1 : activeTrackGeneratingPercent,
+                    current.vocalPercent(),
+                    hasAccomp && current.vocalSolo);
         }
 
         currentPracticeState = new PracticeStateEntity(
@@ -1440,6 +1566,14 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         showError(message);
     }
 
+    @Override public void onSkipTrack(int delta) {
+        skipTrack(delta);
+    }
+
+    @Override public void onTrackCompleted() {
+        handleSequenceTrackCompleted();
+    }
+
     private void persistCurrentState() {
         if (!persistPlayback || restoringTrack || currentTrackEntity == null || snapshot == null) return;
         library.savePracticeState(currentTrackEntity, snapshot.positionFrames,
@@ -1452,7 +1586,10 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         ++accompanimentRefreshGeneration;
         main.removeCallbacks(refreshAccompaniment);
         boolean needRefresh = resumed && library != null
-                && (currentTab == 1 || (practiceView != null && practiceView.isVisible() && !hasCurrentAccompaniment()));
+                && (currentTab == 1
+                || activeTrackGeneratingPercent >= 0
+                || AccompanimentModelStore.hasReadyModel(this)
+                || (practiceView != null && practiceView.isVisible() && !hasCurrentAccompaniment()));
         if (needRefresh) {
             main.post(refreshAccompaniment);
         }
@@ -1469,10 +1606,18 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 } else {
                     activeTrackGeneratingPercent = -1;
                 }
+                libraryView.updateLiveAccompaniment(
+                        overview.activeTrackId,
+                        overview.percent,
+                        AccompanimentModelStore.failedTrackIds(MainActivity.this));
                 if (snapshot != null) {
                     practiceView.updateState(snapshot, hasCurrentAccompaniment(), activeTrackGeneratingPercent);
                 }
-                main.postDelayed(refreshAccompaniment, overview.activeTitle == null ? 2_500 : 1_000);
+                refreshVocalMixSheetState();
+                boolean pollFast = overview.activeTitle != null || activeTrackGeneratingPercent >= 0;
+                if (currentTab == 1 || pollFast || (practiceView != null && practiceView.isVisible() && !hasCurrentAccompaniment())) {
+                    main.postDelayed(refreshAccompaniment, pollFast ? 1_000 : 2_500);
+                }
             }
 
             @Override public void onError(String message) {
@@ -1486,6 +1631,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     private void showError(String message) {
         if (practiceView != null && practiceView.isVisible()) {
             practiceView.showToastPill(message, true);
+        } else {
+            showGlobalStatusPill(message, true);
         }
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
@@ -1493,7 +1640,222 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     private void showStatus(String message) {
         if (practiceView != null && practiceView.isVisible()) {
             practiceView.showToastPill(message, false);
+            return;
         }
+        showGlobalStatusPill(message, false);
+    }
+
+    private void showGlobalStatusPill(String message, boolean isError) {
+        if (globalStatusPill == null || message == null || message.isBlank()) return;
+        main.removeCallbacks(hideGlobalStatusPill);
+        globalStatusPill.animate().cancel();
+        globalStatusPill.setText(message);
+        if (palette != null) {
+            globalStatusPill.setTextColor(isError ? palette.danger : palette.ink);
+            globalStatusPill.setBackground(UiUtil.roundedStroke(
+                    this,
+                    isError ? palette.dangerTint : palette.surfaceElevated,
+                    isError ? palette.danger : palette.outlineSubtle,
+                    1f, 18f));
+        }
+        globalStatusPill.setVisibility(View.VISIBLE);
+        globalStatusPill.setAlpha(0f);
+        globalStatusPill.animate().alpha(1f).setDuration(180).withEndAction(null).start();
+        main.postDelayed(hideGlobalStatusPill, 2200);
+    }
+
+    private void updateKeepScreenOn() {
+        boolean keepOn = resumed
+                && practiceView != null && practiceView.isVisible()
+                && snapshot != null && snapshot.isPlayingIntent();
+        if (keepOn) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+    }
+
+    private void skipTrack(int delta) {
+        if (library == null || libraryView == null) return;
+        String currentId = currentTrackEntity == null ? null : currentTrackEntity.id;
+        TrackEntity nextTrack = libraryView.findAdjacentTrack(currentId, delta);
+        if (nextTrack == null) {
+            showStatus(getString(R.string.msg_no_other_track));
+            return;
+        }
+        switchToTrack(nextTrack, true);
+    }
+
+    private void handleSequenceTrackCompleted() {
+        if (playbackEndMode != PlaybackEndMode.SEQUENCE || library == null || libraryView == null) return;
+        String currentId = currentTrackEntity == null ? null : currentTrackEntity.id;
+        TrackEntity nextTrack = libraryView.findAdjacentTrack(currentId, 1);
+        if (nextTrack != null && !nextTrack.id.equals(currentId)) {
+            switchToTrack(nextTrack, true);
+        } else if (controller != null) {
+            controller.seekToFrame(0);
+            controller.play();
+        }
+    }
+
+    private void switchToTrack(TrackEntity target, boolean autoPlay) {
+        if (target == null || library == null) return;
+        persistCurrentState();
+        library.selectTrack(target.id, new LibraryRepository.Callback<>() {
+            @Override public void onResult(LibraryRepository.CurrentTrack loaded) {
+                if (isDestroyed()) return;
+                loadCurrentInController(loaded, true, autoPlay, true);
+            }
+
+            @Override public void onError(String message) {
+                showError(getString(R.string.err_switch_track, message));
+            }
+        });
+    }
+
+    private void cyclePlaybackEndMode() {
+        playbackEndMode = playbackEndMode.next();
+        PlaybackEndMode.save(this, playbackEndMode);
+        if (controller != null) controller.setPlaybackEndMode(playbackEndMode);
+        if (practiceView != null) {
+            practiceView.setPlaybackEndMode(playbackEndMode);
+            if (practiceView.isVisible()) {
+                practiceView.showToastPill(getString(playbackEndMode.labelRes), false);
+            }
+        }
+    }
+
+    private void navigateToModelDownload() {
+        if (activeVocalMixSheet != null && activeVocalMixSheet.isShowing()) {
+            activeVocalMixSheet.dismiss();
+        }
+        if (practiceView != null && practiceView.isVisible()) {
+            practiceView.hide(true);
+            updateKeepScreenOn();
+        }
+        selectTab(1, true);
+        if (settingsView != null) {
+            settingsView.scrollToAccompanimentCard();
+        }
+    }
+
+    private void refreshModelUi() {
+        if (settingsView != null && !modelDownloadInFlight) {
+            settingsView.showModelIdle(
+                    AccompanimentModelStore.hasReadyModel(this),
+                    AccompanimentModelStore.readyModelBytes(this));
+        }
+        refreshVocalMixSheetState();
+    }
+
+    private void refreshVocalMixSheetState() {
+        if (activeVocalMixSheet != null && activeVocalMixSheet.isShowing()) {
+            boolean hasAccomp = hasCurrentAccompaniment();
+            int pct = hasAccomp && snapshot != null
+                    ? snapshot.vocalPercent()
+                    : (hasAccomp ? VocalMixHelper.vocalPercentFromMix(currentAccompanimentMix) : 100);
+            boolean solo = hasAccomp && (snapshot != null ? snapshot.vocalSolo : currentVocalSolo);
+            activeVocalMixSheet.updateAccompanimentState(
+                    hasAccomp,
+                    AccompanimentModelStore.hasReadyModel(this),
+                    hasAccomp ? -1 : activeTrackGeneratingPercent,
+                    pct,
+                    solo);
+        }
+    }
+
+    private void runStartupModelMigration() {
+        renderTester.execute(() -> {
+            boolean migrated = AccompanimentModelStore.migrateLegacyIfPresent(getApplicationContext());
+            main.post(() -> {
+                if (isDestroyed()) return;
+                refreshModelUi();
+                if (migrated) {
+                    AccompanimentJobs.request(MainActivity.this);
+                    updateAccompanimentRefresh();
+                }
+            });
+        });
+    }
+
+    private void startModelDownload() {
+        if (modelDownloadInFlight) return;
+        modelDownloadInFlight = true;
+        if (settingsView != null) {
+            settingsView.showModelDownloading(0, 0L, AccompanimentModelStore.HT_APPROX_BYTES);
+        }
+        activeModelDownloadCancel = AccompanimentModelStore.downloadModel(this, new AccompanimentModelStore.DownloadCallback() {
+            @Override public void onProgress(long bytesWritten, long totalBytes) {
+                if (isDestroyed() || !modelDownloadInFlight) return;
+                int pct = totalBytes > 0 ? (int) Math.min(100L, bytesWritten * 100L / totalBytes) : 0;
+                if (settingsView != null) settingsView.showModelDownloading(pct, bytesWritten, totalBytes);
+            }
+
+            @Override public void onVerifying() {
+                if (isDestroyed() || !modelDownloadInFlight) return;
+                if (settingsView != null) settingsView.showModelVerifying();
+            }
+
+            @Override public void onReady(File modelFile) {
+                if (isDestroyed()) return;
+                modelDownloadInFlight = false;
+                refreshModelUi();
+                showStatus(getString(R.string.msg_model_ready));
+                AccompanimentJobs.request(MainActivity.this);
+                updateAccompanimentRefresh();
+            }
+
+            @Override public void onCancelled() {
+                if (isDestroyed()) return;
+                modelDownloadInFlight = false;
+                refreshModelUi();
+                showStatus(getString(R.string.msg_model_download_cancelled));
+            }
+
+            @Override public void onError(String message) {
+                if (isDestroyed()) return;
+                modelDownloadInFlight = false;
+                if (settingsView != null) {
+                    settingsView.showModelError(
+                            AccompanimentModelStore.hasReadyModel(MainActivity.this),
+                            AccompanimentModelStore.readyModelBytes(MainActivity.this),
+                            message);
+                }
+                refreshVocalMixSheetState();
+                showError(message);
+            }
+        });
+    }
+
+    private void cancelModelDownload() {
+        if (activeModelDownloadCancel != null) {
+            activeModelDownloadCancel.set(true);
+        }
+    }
+
+    private void confirmDeleteModel() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.delete_model_confirm_title)
+                .setMessage(R.string.delete_model_confirm_msg)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.action_delete, (d, which) -> {
+                    AccompanimentJobs.cancelAll(this);
+                    AccompanimentJobs.setAutoEnabled(this, false);
+                    AccompanimentModelStore.deleteModel(this);
+                    refreshModelUi();
+                    updateAccompanimentRefresh();
+                    showStatus(getString(R.string.msg_model_deleted));
+                })
+                .show();
+    }
+
+    private void registerAccompanimentReceiver() {
+        if (accompanimentReceiverRegistered) return;
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(AccompanimentJobs.READY);
+        filter.addAction(AccompanimentJobs.FAILED);
+        ContextCompat.registerReceiver(this, accompanimentReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        accompanimentReceiverRegistered = true;
     }
 
     private void chooseFile() {
@@ -1541,6 +1903,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        updateKeepScreenOn();
+        refreshModelUi();
         updateAccompanimentRefresh();
         if (activeTransferSheet != null) activeTransferSheet.onResume();
     }
@@ -1548,23 +1912,32 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     @Override protected void onPause() {
         if (pairingDialog != null) { pairingDialog.dismiss(); pairingDialog = null; }
         resumed = false;
+        updateKeepScreenOn();
         updateAccompanimentRefresh();
         super.onPause();
     }
 
     @Override protected void onDestroy() {
+        if (activeModelDownloadCancel != null) activeModelDownloadCancel.set(true);
+        if (accompanimentReceiverRegistered) {
+            unregisterReceiver(accompanimentReceiver);
+            accompanimentReceiverRegistered = false;
+        }
         DevicePairing.stopObservingLibrary(peerLibraryChanged);
         AutoLyricsCoordinator.get(this).removeListener(autoLyricsListener);
         main.removeCallbacks(refreshAfterSync);
+        main.removeCallbacks(hideGlobalStatusPill);
         if (controller != null) controller.clearListener(this);
         if (bound) {
             unbindService(serviceConnection);
             bound = false;
         }
         persistCurrentState();
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (activeTransferSheet != null) activeTransferSheet.dismiss();
         if (activeUpdateDialog != null && activeUpdateDialog.isShowing()) activeUpdateDialog.dismiss();
         if (activePitchSpeedSheet != null && activePitchSpeedSheet.isShowing()) activePitchSpeedSheet.dismiss();
+        if (activeLoopSheet != null && activeLoopSheet.isShowing()) activeLoopSheet.dismiss();
         if (activeVocalMixSheet != null && activeVocalMixSheet.isShowing()) activeVocalMixSheet.dismiss();
         if (pairingDialog != null && pairingDialog.isShowing()) pairingDialog.dismiss();
         if (library != null) library.close();
