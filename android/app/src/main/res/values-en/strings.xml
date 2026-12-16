@@ -453,4 +453,53 @@
     <string name="err_repo_invalid_flac">Invalid FLAC file</string>
     <string name="err_repo_flac_truncated">FLAC metadata truncated</string>
     <string name="err_repo_flac_metadata_read">Failed to read FLAC metadata</string>
+
+    <string name="playback_end_mode_stop">Stop at end</string>
+    <string name="playback_end_mode_repeat_one">Repeat one</string>
+    <string name="playback_end_mode_sequence">Play next</string>
+    <string name="cd_playback_end_mode">End mode: %1$s</string>
+    <string name="cd_prev_track">Previous track</string>
+    <string name="cd_next_track">Next track</string>
+    <string name="practice_accomp_generating_short">Backing %1$d%%</string>
+
+    <string name="badge_accompaniment_generating">Backing %1$d%%</string>
+    <string name="badge_accompaniment_failed">Failed</string>
+    <string name="badge_lyrics">Lyrics</string>
+
+    <string name="model_ht_title">Separation Model (HT-Demucs)</string>
+    <string name="model_ht_desc">On-device AI vocal separation model for mobile; kept across updates</string>
+    <string name="model_status_ready_size">Ready · %1$s</string>
+    <string name="model_status_missing">Not downloaded</string>
+    <string name="model_status_downloading_pct">Downloading %1$d%%</string>
+    <string name="model_download_bytes_progress">Downloading model: %1$s / %2$s</string>
+    <string name="model_download_bytes_only">Downloading model: %1$s</string>
+    <string name="model_action_download_ht">Download HT-Demucs (~158 MB)</string>
+    <string name="model_action_cancel">Cancel</string>
+    <string name="model_action_delete">Delete Local Model</string>
+    <string name="model_status_verifying">Verifying…</string>
+    <string name="model_desc_verifying">Verifying model SHA-256 integrity…</string>
+    <string name="model_err_untrusted_url">Untrusted model download URL</string>
+    <string name="model_err_storage">Unable to create models storage directory</string>
+    <string name="model_err_too_large">Model download exceeded size limit</string>
+    <string name="model_err_checksum">Model SHA-256 verification failed. Incomplete file was removed.</string>
+    <string name="model_err_network">Model download failed. Check network and retry.</string>
+
+    <string name="vocal_mix_generating_title">Generating backing · %1$d%%</string>
+    <string name="vocal_mix_generating_desc">Half-mic and pure backing will unlock automatically when ready</string>
+    <string name="vocal_mix_no_model_title">No backing (model not downloaded)</string>
+    <string name="vocal_mix_no_model_desc">Only original vocal can play right now. Download the model in Settings or import a local backing file.</string>
+    <string name="vocal_mix_no_accomp_title">No backing track yet</string>
+    <string name="vocal_mix_no_accomp_desc">Only original vocal can play right now. Generate a backing track or import one locally.</string>
+    <string name="action_go_download_model">Download Model</string>
+    <string name="action_generate_accomp">Generate Backing</string>
+    <string name="action_import_accomp">Import Backing</string>
+
+    <string name="msg_no_other_track">No other track in the current list</string>
+    <string name="msg_download_model_first">Download HT-Demucs model first before enabling or generating backing</string>
+    <string name="msg_model_ready">HT-Demucs model is ready</string>
+    <string name="msg_model_download_cancelled">Model download canceled</string>
+    <string name="msg_accomp_failed_general">Backing generation failed. Retry from library or mix sheet.</string>
+    <string name="delete_model_confirm_title">Delete local separation model?</string>
+    <string name="delete_model_confirm_msg">Removes the local HT-Demucs model and turns off background generation. Existing backing tracks remain intact.</string>
+    <string name="msg_model_deleted">Local separation model deleted</string>
 </resources>

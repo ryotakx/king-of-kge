@@ -19,6 +19,21 @@ enum MainTab: Int {
     case settings = 1
 }
 
+@MainActor final class IdleTimerCoordinator {
+    static let shared = IdleTimerCoordinator()
+    private var state = KeepAwakeState()
+
+    var activeReasons: Set<KeepAwakeState.Reason> { state.activeReasons }
+    var isKeepAwakeActive: Bool { state.isActive }
+
+    func set(_ reason: KeepAwakeState.Reason, active: Bool) {
+        let shouldKeepAwake = state.set(reason, active: active)
+        if UIApplication.shared.isIdleTimerDisabled != shouldKeepAwake {
+            UIApplication.shared.isIdleTimerDisabled = shouldKeepAwake
+        }
+    }
+}
+
 enum ActiveSheet: Identifiable {
     case importMenu
     case sort
@@ -61,11 +76,13 @@ enum FilePickerTarget: Identifiable {
     let player = Playback()
     let devicePairing = DevicePairingClient()
     let updater = AppUpdater()
+    let modelManager = AccompanimentModelManager(platform: .ios)
 
     var selectedTab: MainTab = .library
     var practiceExpanded = false
     var activeSheet: ActiveSheet?
     var filePicker: FilePickerTarget?
+    var scrollToModelSectionTrigger = 0
 
     var songs: [Song] = []
     var storage = LibraryStorage()
@@ -79,7 +96,7 @@ enum FilePickerTarget: Identifiable {
         didSet { preferences.set(sortDirection.rawValue, forKey: "library-sort-direction") }
     }
 
-    var autoGenerate = true
+    var autoGenerate = false
     var generating: String?
     var generationProgress = 0.0
     var generationFailures: [String: String] = [:]
@@ -111,7 +128,11 @@ enum FilePickerTarget: Identifiable {
             library = nil
             self.error = error.localizedDescription
         }
-        autoGenerate = preferences.object(forKey: "auto-accompaniment") as? Bool ?? true
+        let storedAuto = preferences.object(forKey: "auto-accompaniment") as? Bool ?? false
+        autoGenerate = storedAuto && modelManager.hasAnyReadyModel
+        if storedAuto && !modelManager.hasAnyReadyModel {
+            preferences.set(false, forKey: "auto-accompaniment")
+        }
         if let rawField = preferences.string(forKey: "library-sort-field"),
            let storedField = LibrarySortField(rawValue: rawField) {
             sortField = storedField
@@ -119,6 +140,12 @@ enum FilePickerTarget: Identifiable {
         if let rawDir = preferences.string(forKey: "library-sort-direction"),
            let storedDir = LibrarySortDirection(rawValue: rawDir) {
             sortDirection = storedDir
+        }
+        player.onSkipTrack = { [weak self] delta in
+            self?.skipTrack(delta: delta)
+        }
+        player.onTrackCompleted = { [weak self] in
+            self?.handleTrackCompleted()
         }
         devicePairing.configure(
             library: library,
@@ -175,11 +202,74 @@ enum FilePickerTarget: Identifiable {
         Lyrics.romajiAssets(for: song.id, localDirectory: library?.romajiDirectory)
     }
 
+    var canSkipTracks: Bool {
+        shownSongs.count > 1
+    }
+
+    func syncSkipCommands() {
+        player.setCanSkipTracks(canSkipTracks)
+    }
+
+    func adjacentSong(from currentID: String?, delta: Int) -> Song? {
+        let ordered = shownSongs
+        guard ordered.count > 1 else { return nil }
+        let idx: Int
+        if let currentID, let found = ordered.firstIndex(where: { $0.id == currentID }) {
+            idx = found
+        } else {
+            idx = delta >= 0 ? -1 : 0
+        }
+        let nextIndex = ((idx + delta) % ordered.count + ordered.count) % ordered.count
+        return ordered[nextIndex]
+    }
+
+    func skipTrack(delta: Int) {
+        let activeID = currentSong?.id ?? loadingSong?.id
+        guard let next = adjacentSong(from: activeID, delta: delta) else {
+            showToast(L("playback.status.no_other_track"))
+            return
+        }
+        select(next, play: true, expandPractice: practiceExpanded)
+    }
+
+    func handleTrackCompleted() {
+        guard player.endMode == .sequence else { return }
+        if let next = adjacentSong(from: currentSong?.id, delta: 1), next.id != currentSong?.id {
+            select(next, play: true, expandPractice: practiceExpanded)
+        } else {
+            player.replay()
+        }
+    }
+
+    func cyclePlaybackEndMode() {
+        player.endMode = player.endMode.next
+        showToast(player.endMode.title)
+    }
+
+    func openModelDownloadSettings() {
+        practiceExpanded = false
+        selectedTab = .settings
+        scrollToModelSectionTrigger += 1
+    }
+
+    func deleteLocalModel(_ id: AccompanimentModelID) {
+        let remainingReady = modelManager.availableSpecs.contains { $0.id != id && modelManager.isReady($0.id) }
+        if !remainingReady {
+            setAutoGenerate(false)
+        }
+        modelManager.deleteModel(id)
+    }
+
+    func onModelReady() {
+        startNextGeneration()
+    }
+
     func restore() async {
         guard !initialized, let library else { return }
         initialized = true
         songs = await library.list()
         storage = await library.storage()
+        syncSkipCommands()
         if currentSong == nil, let song = preferredSong {
             loadWithoutPlaying(song)
         }
@@ -283,8 +373,12 @@ enum FilePickerTarget: Identifiable {
                     }
                     if result.added > 0 || result.reused > 0 {
                         showToast(L("library.import.summary", result.added, result.reused))
-                    } else if let firstError = result.details.first {
-                        error = firstError
+                        if !result.details.isEmpty {
+                            let header = L("library.import.partial_errors", result.added, result.reused, result.details.count)
+                            error = ([header] + result.details).joined(separator: "\n")
+                        }
+                    } else if !result.details.isEmpty {
+                        error = result.details.joined(separator: "\n")
                     }
                     enqueueAutoLyrics(result.importedSongIDs)
                 } catch {
@@ -425,6 +519,15 @@ enum FilePickerTarget: Identifiable {
     }
 
     func setAutoGenerate(_ enabled: Bool) {
+        if enabled && !modelManager.hasAnyReadyModel {
+            autoGenerate = false
+            preferences.set(false, forKey: "auto-accompaniment")
+            if generationIsAutomatic {
+                generationTask?.cancel()
+            }
+            showToast(L("model.toast.download_first"))
+            return
+        }
         autoGenerate = enabled
         preferences.set(enabled, forKey: "auto-accompaniment")
         if enabled {
@@ -437,6 +540,11 @@ enum FilePickerTarget: Identifiable {
 
     func generate(_ song: Song) {
         guard song.accompaniment == nil, generating != song.id else { return }
+        guard modelManager.hasAnyReadyModel else {
+            showToast(L("model.toast.download_first"))
+            openModelDownloadSettings()
+            return
+        }
         generationFailures[song.id] = nil
         requested.insert(song.id)
         startNextGeneration()
@@ -469,6 +577,7 @@ enum FilePickerTarget: Identifiable {
         guard let library else { return }
         songs = await library.list()
         storage = await library.storage()
+        syncSkipCommands()
         if let id = currentSong?.id {
             do { player.refresh(try await library.prepare(id)) }
             catch { self.error = error.localizedDescription }
@@ -477,7 +586,9 @@ enum FilePickerTarget: Identifiable {
     }
 
     private func startNextGeneration() {
-        guard generationTask == nil, !transferPausedGeneration, let library else { return }
+        guard generationTask == nil, !transferPausedGeneration, let library,
+              let modelSpec = modelManager.activeReadyModelSpec,
+              let modelURL = modelManager.activeReadyModelURL else { return }
         let pending = songs.filter { $0.accompaniment == nil && generationFailures[$0.id] == nil }
         let next = pending.first { requested.contains($0.id) }
             ?? (autoGenerate ? (pending.first { $0.id == currentSong?.id } ?? pending.first) : nil)
@@ -512,13 +623,18 @@ enum FilePickerTarget: Identifiable {
             do {
                 let track = try await library.prepare(song.id)
                 try Task.checkCancellation()
-                try await generateAccompanimentAsync(track, at: output) { [weak self] value in
+                try await generateAccompanimentAsync(
+                    track,
+                    modelURL: modelURL,
+                    modelID: modelSpec.id.rawValue,
+                    at: output
+                ) { [weak self] value in
                     Task { @MainActor [weak self] in
                         if self?.generating == song.id { self?.generationProgress = value }
                     }
                 }
                 try Task.checkCancellation()
-                try await library.publishGenerated(output, for: song.id)
+                try await library.publishGenerated(output, for: song.id, sourceLabel: modelSpec.id.rawValue)
                 await refresh()
             } catch is CancellationError {
                 // Re-attempts when automatic generation or transfer completes.

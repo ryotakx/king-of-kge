@@ -24,6 +24,7 @@ public final class SegmentedPillView extends View {
     }
 
     private String[] items = new String[0];
+    private boolean[] enabledItems;
     private int selectedIndex = 0;
     private float indicatorPos = 0f;
     private ThemePalette palette;
@@ -59,12 +60,26 @@ public final class SegmentedPillView extends View {
 
     public void setItems(String... labels) {
         this.items = labels == null ? new String[0] : labels;
+        this.enabledItems = null;
         if (selectedIndex >= items.length) {
             selectedIndex = 0;
             indicatorPos = 0f;
         }
         requestLayout();
         invalidate();
+    }
+
+    public void setEnabledItems(boolean... enabled) {
+        if (enabled == null) {
+            this.enabledItems = null;
+        } else {
+            this.enabledItems = enabled.clone();
+        }
+        invalidate();
+    }
+
+    private boolean isItemEnabled(int index) {
+        return enabledItems == null || index < 0 || index >= enabledItems.length || enabledItems[index];
     }
 
     public void setPrimaryIndicator(boolean primaryIndicator) {
@@ -141,7 +156,10 @@ public final class SegmentedPillView extends View {
             float centerX = pad + (i + 0.5f) * segW;
             float dist = Math.abs(indicatorPos - i);
             boolean active = dist < 0.5f;
-            if (primaryIndicator) {
+            boolean itemEnabled = isItemEnabled(i);
+            if (!itemEnabled) {
+                textPaint.setColor(palette.withAlpha(palette.inkMuted, 110));
+            } else if (primaryIndicator) {
                 textPaint.setColor(active ? palette.onPrimary : palette.inkSecondary);
             } else {
                 textPaint.setColor(active ? palette.ink : palette.inkSecondary);
@@ -158,11 +176,14 @@ public final class SegmentedPillView extends View {
             float segW = Math.max(1f, (getWidth() - 2 * pad) / items.length);
             int idx = (int) ((event.getX() - pad) / segW);
             idx = Math.max(0, Math.min(items.length - 1, idx));
+            if (!isItemEnabled(idx)) {
+                return true;
+            }
             if (idx != selectedIndex) {
                 setSelectedIndex(idx, true);
                 UiUtil.hapticTick(this);
                 if (listener != null) listener.onSelected(idx);
-            } else if (items.length == 2) {
+            } else if (items.length == 2 && isItemEnabled(1 - selectedIndex)) {
                 int toggled = 1 - selectedIndex;
                 setSelectedIndex(toggled, true);
                 UiUtil.hapticTick(this);

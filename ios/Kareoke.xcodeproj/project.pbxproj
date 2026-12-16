@@ -47,7 +47,6 @@
 		100000060000000000000002 /* zh-Hans */ = { isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "Resources/zh-Hans.lproj/Localizable.strings"; sourceTree = SOURCE_ROOT; };
 		100000060000000000000003 /* en */ = { isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "Resources/en.lproj/Localizable.strings"; sourceTree = SOURCE_ROOT; };
 		100000060000000000000004 /* Localizable.strings */ = { isa = PBXVariantGroup; children = (100000060000000000000002 /* zh-Hans */, 100000060000000000000003 /* en */); name = Localizable.strings; sourceTree = "<group>"; };
-		100000060000000000000005 /* htdemucs.onnx */ = { isa = PBXFileReference; lastKnownFileType = file; path = "../android/app/src/main/assets/models/htdemucs.onnx"; sourceTree = SOURCE_ROOT; };
 		100000060000000000000006 /* transfer */ = { isa = PBXFileReference; lastKnownFileType = folder; path = "../android/app/src/main/assets/transfer"; sourceTree = SOURCE_ROOT; };
 		100000060000000000000007 /* ONNXRuntime-LICENSE.txt */ = { isa = PBXFileReference; lastKnownFileType = text; path = "../.tools/onnxruntime-ios-1.23.2/ONNXRuntime-LICENSE.txt"; sourceTree = SOURCE_ROOT; };
 		100000060000000000000008 /* ONNXRuntime-ThirdPartyNotices.txt */ = { isa = PBXFileReference; lastKnownFileType = text; path = "../.tools/onnxruntime-ios-1.23.2/ONNXRuntime-ThirdPartyNotices.txt"; sourceTree = SOURCE_ROOT; };
@@ -105,7 +104,6 @@
 		200000060000000000000001 /* Assets.xcassets in Resources */ = { isa = PBXBuildFile; fileRef = 100000060000000000000001; };
 		200000060000000000000011 /* InfoPlist.strings in Resources */ = { isa = PBXBuildFile; fileRef = 100000060000000000000011; };
 		200000060000000000000004 /* Localizable.strings in Resources */ = { isa = PBXBuildFile; fileRef = 100000060000000000000004; };
-		200000060000000000000005 /* htdemucs.onnx in Resources */ = { isa = PBXBuildFile; fileRef = 100000060000000000000005; };
 		200000060000000000000006 /* transfer in Resources */ = { isa = PBXBuildFile; fileRef = 100000060000000000000006; };
 		200000060000000000000007 /* ONNXRuntime-LICENSE.txt in Resources */ = { isa = PBXBuildFile; fileRef = 100000060000000000000007; };
 		200000060000000000000008 /* ONNXRuntime-ThirdPartyNotices.txt in Resources */ = { isa = PBXBuildFile; fileRef = 100000060000000000000008; };
@@ -145,7 +143,7 @@
 			100000010000000000000008
 		); sourceTree = "<group>"; };
 		300000010000000000000007 /* Resources */ = { isa = PBXGroup; name = Resources; children = (
-			100000060000000000000001, 100000060000000000000004, 100000060000000000000011, 100000060000000000000005,
+			100000060000000000000001, 100000060000000000000004, 100000060000000000000011,
 			100000060000000000000006, 100000060000000000000007, 100000060000000000000008,
 			100000060000000000000009, 10000006000000000000000A, 10000006000000000000000B,
 			10000006000000000000000C, 10000006000000000000000D, 10000006000000000000000E
@@ -177,7 +175,7 @@
 		); runOnlyForDeploymentPostprocessing = 0; };
 
 		400000010000000000000003 /* Resources */ = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (
-			200000060000000000000001, 200000060000000000000004, 200000060000000000000011, 200000060000000000000005,
+			200000060000000000000001, 200000060000000000000004, 200000060000000000000011,
 			200000060000000000000006, 200000060000000000000007, 200000060000000000000008,
 			200000060000000000000009, 20000006000000000000000A, 20000006000000000000000B,
 			20000006000000000000000C, 20000006000000000000000D

@@ -138,6 +138,20 @@ struct PracticeScreenView: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 6)
 
+            let endHighlighted = app.player.endMode != .stop
+            Button {
+                Haptics.tick()
+                app.cyclePlaybackEndMode()
+            } label: {
+                Image(systemName: app.player.endMode.symbolName)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(endHighlighted ? palette.primary : palette.secondary)
+                    .frame(width: 34, height: 34)
+                    .background(endHighlighted ? palette.tint : palette.surfaceVariant, in: Circle())
+            }
+            .buttonStyle(SpringPressButtonStyle())
+            .accessibilityLabel(L("cd.playback_end_mode", app.player.endMode.title))
+
             if !romajiAssets.isEmpty {
                 Button {
                     Haptics.tick()
@@ -500,16 +514,27 @@ struct PracticeScreenView: View {
             .padding(.horizontal, 6)
             .padding(.bottom, 8)
 
-            // Transport Row: Replay | Play/Pause Squircle | Loop Toggle
-            HStack(spacing: 22) {
+            // Transport Row: Prev | Replay | Play/Pause Squircle | Loop | Next
+            HStack(spacing: 12) {
+                Button {
+                    Haptics.tick()
+                    app.skipTrack(delta: -1)
+                } label: {
+                    Image(systemName: "backward.end.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                }
+                .buttonStyle(TonalIconButtonStyle(palette: palette, size: 42))
+                .disabled(!app.canSkipTracks)
+                .accessibilityLabel(L("cd.prev_track"))
+
                 Button {
                     Haptics.tick()
                     player.replay()
                 } label: {
                     Image(systemName: "arrow.counterclockwise")
-                        .font(.system(size: 19, weight: .semibold))
+                        .font(.system(size: 18, weight: .semibold))
                 }
-                .buttonStyle(TonalIconButtonStyle(palette: palette, size: 52))
+                .buttonStyle(TonalIconButtonStyle(palette: palette, size: 46))
                 .accessibilityLabel(L("cd.replay"))
 
                 Button {
@@ -517,9 +542,9 @@ struct PracticeScreenView: View {
                     player.toggle()
                 } label: {
                     Image(systemName: player.active ? "pause.fill" : "play.fill")
-                        .font(.system(size: 22, weight: .bold))
+                        .font(.system(size: 21, weight: .bold))
                 }
-                .buttonStyle(TonalIconButtonStyle(palette: palette, size: 56, width: 68, cornerRadius: 22, prominent: true))
+                .buttonStyle(TonalIconButtonStyle(palette: palette, size: 54, width: 64, cornerRadius: 21, prominent: true))
                 .accessibilityLabel(L("cd.play_pause"))
 
                 Button {
@@ -530,15 +555,26 @@ struct PracticeScreenView: View {
                     }
                 } label: {
                     Image(systemName: "repeat")
-                        .font(.system(size: 19, weight: .semibold))
+                        .font(.system(size: 18, weight: .semibold))
                 }
-                .buttonStyle(TonalIconButtonStyle(palette: palette, size: 52, active: practice.enabled))
+                .buttonStyle(TonalIconButtonStyle(palette: palette, size: 46, active: practice.enabled))
                 .accessibilityLabel(L("cd.toggle_loop"))
+
+                Button {
+                    Haptics.tick()
+                    app.skipTrack(delta: 1)
+                } label: {
+                    Image(systemName: "forward.end.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                }
+                .buttonStyle(TonalIconButtonStyle(palette: palette, size: 42))
+                .disabled(!app.canSkipTracks)
+                .accessibilityLabel(L("cd.next_track"))
             }
             .padding(.top, 2)
             .padding(.bottom, 14)
 
-            // Studio Pills Row: Pitch/Speed | Vocal Mix (or Generating %) | AB Loop
+            // Studio Pills Row: Pitch/Speed | Vocal Mix (always shown) | AB Loop
             HStack(spacing: 8) {
                 let tuningChanged = Int(practice.pitch.rounded()) != 0 || abs(practice.speed - 1.0) >= 0.005
                 Button {
@@ -558,32 +594,17 @@ struct PracticeScreenView: View {
                 .buttonStyle(SpringPressButtonStyle())
                 .accessibilityLabel(L("cd.pitch_speed"))
 
-                if currentSong.accompaniment != nil {
-                    let vocalPercent = VocalMixHelper.vocalPercent(fromMix: practice.mix)
-                    VocalMixPillView(
-                        vocalPercent: vocalPercent,
-                        vocalSolo: practice.vocalSolo,
-                        palette: palette,
-                        onQuickCycle: { quickCycleVocalMix() },
-                        onOpenSheet: { studioSheet = .vocalMix }
-                    )
-                    .frame(width: 132, height: 40)
-                } else if app.generating == currentSong.id {
-                    let pct = Int((app.generationProgress * 100.0).rounded())
-                    Button {
-                        Haptics.tick()
-                        onCollapse()
-                        app.selectedTab = .settings
-                    } label: {
-                        Text(L("practice.accomp.progress", pct))
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(palette.secondary)
-                            .padding(.horizontal, 12)
-                            .frame(height: 40)
-                            .background(palette.surfaceVariant, in: Capsule())
-                    }
-                    .buttonStyle(SpringPressButtonStyle())
-                }
+                let hasAccomp = currentSong.accompaniment != nil
+                let vocalPercent = hasAccomp ? VocalMixHelper.vocalPercent(fromMix: practice.mix) : 100
+                VocalMixPillView(
+                    vocalPercent: vocalPercent,
+                    vocalSolo: hasAccomp && practice.vocalSolo,
+                    hasAccompaniment: hasAccomp,
+                    palette: palette,
+                    onQuickCycle: { quickCycleVocalMix() },
+                    onOpenSheet: { studioSheet = .vocalMix }
+                )
+                .frame(width: 122, height: 40)
 
                 Button {
                     Haptics.tick()
@@ -616,6 +637,10 @@ struct PracticeScreenView: View {
         }
         if practice.b > practice.a && practice.b <= currentSong.frames {
             return L("practice.loop_set_badge")
+        }
+        if currentSong.accompaniment == nil, app.generating == currentSong.id {
+            let pct = min(99, max(0, Int((app.generationProgress * 100.0).rounded())))
+            return L("practice.accomp.progress", pct)
         }
         return ""
     }
@@ -845,29 +870,45 @@ struct IntegratedTimelineView: View {
 struct VocalMixPillView: View {
     let vocalPercent: Int
     let vocalSolo: Bool
+    let hasAccompaniment: Bool
     let palette: Palette
     let onQuickCycle: () -> Void
     let onOpenSheet: () -> Void
 
+    private var effectivePercent: Int {
+        hasAccompaniment ? vocalPercent : 100
+    }
+
+    private var effectiveSolo: Bool {
+        hasAccompaniment && vocalSolo
+    }
+
     private var labelText: String {
-        VocalMixHelper.pillLabel(for: vocalPercent, vocalSolo: vocalSolo)
+        VocalMixHelper.pillLabel(for: effectivePercent, vocalSolo: effectiveSolo)
     }
 
     private var bgColor: Color {
-        if vocalSolo || vocalPercent <= 0 { return palette.primary }
-        if vocalPercent >= 100 { return palette.surfaceVariant }
+        if effectiveSolo || effectivePercent <= 0 { return palette.primary }
+        if effectivePercent >= 100 { return palette.surfaceVariant }
         return palette.tint
     }
 
     private var fgColor: Color {
-        if vocalSolo || vocalPercent <= 0 { return palette.onPrimary }
-        if vocalPercent >= 100 { return palette.ink }
+        if effectiveSolo || effectivePercent <= 0 { return palette.onPrimary }
+        if effectivePercent >= 100 { return palette.ink }
         return palette.primary
     }
 
     var body: some View {
         HStack(spacing: 0) {
-            Button(action: onQuickCycle) {
+            Button {
+                Haptics.tick()
+                if hasAccompaniment {
+                    onQuickCycle()
+                } else {
+                    onOpenSheet()
+                }
+            } label: {
                 Text(labelText)
                     .font(.system(size: 12.5, weight: .bold))
                     .foregroundStyle(fgColor)

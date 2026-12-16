@@ -38,7 +38,7 @@ public enum AppUpdaterCore {
 
     public static var currentVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.6.0"
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.7.0"
     }
 
     nonisolated public static func isTrustedGithubURL(_ url: URL) -> Bool {

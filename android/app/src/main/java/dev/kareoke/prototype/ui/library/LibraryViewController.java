@@ -340,6 +340,61 @@ public final class LibraryViewController {
         adapter.updateThemeAndPlayback(currentTrackId, playing, palette);
     }
 
+    public List<LibraryRepository.TrackListItem> orderedTracks() {
+        return LibraryFilter.sort(
+                LibraryFilter.filter(allItems, query, activeChip),
+                sortField,
+                sortDirection);
+    }
+
+    public boolean canSkipTracks() {
+        return orderedTracks().size() > 1;
+    }
+
+    public TrackEntity findAdjacentTrack(String trackId, int delta) {
+        List<LibraryRepository.TrackListItem> ordered = orderedTracks();
+        if (ordered.size() <= 1) return null;
+        int idx = -1;
+        if (trackId != null) {
+            for (int i = 0; i < ordered.size(); i++) {
+                if (trackId.equals(ordered.get(i).track.id)) {
+                    idx = i;
+                    break;
+                }
+            }
+        }
+        if (idx < 0) {
+            return delta >= 0 ? ordered.get(0).track : ordered.get(ordered.size() - 1).track;
+        }
+        int nextIdx = ((idx + delta) % ordered.size() + ordered.size()) % ordered.size();
+        return ordered.get(nextIdx).track;
+    }
+
+    public void updateLiveAccompaniment(String activeTrackId, int percent, java.util.Set<String> failedIds) {
+        if (allItems.isEmpty()) return;
+        boolean changed = false;
+        List<LibraryRepository.TrackListItem> updated = new ArrayList<>(allItems.size());
+        for (LibraryRepository.TrackListItem item : allItems) {
+            int nextPercent = (activeTrackId != null && activeTrackId.equals(item.track.id)
+                    && !item.hasAccompaniment && percent >= 0 && percent < 100) ? percent : -1;
+            boolean nextFailed = !item.hasAccompaniment && nextPercent < 0
+                    && failedIds != null && failedIds.contains(item.track.id);
+            if (item.generatingPercent != nextPercent || item.accompanimentFailed != nextFailed) {
+                changed = true;
+                updated.add(new LibraryRepository.TrackListItem(
+                        item.track, item.hasAccompaniment, item.hasLyrics,
+                        item.semitones, item.speed, item.loopEnabled,
+                        item.lastPracticedAt, nextPercent, nextFailed));
+            } else {
+                updated.add(item);
+            }
+        }
+        if (changed) {
+            this.allItems = updated;
+            applyFilterAndRender();
+        }
+    }
+
     private void toggleSearch() {
         searchVisible = !searchVisible;
         searchRow.setVisibility(searchVisible ? View.VISIBLE : View.GONE);

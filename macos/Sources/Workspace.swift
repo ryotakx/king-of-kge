@@ -25,6 +25,7 @@ enum LibrarySortDirection: String {
     let player = Playback()
     let deviceLink = DeviceLink()
     let updater = AppUpdater()
+    let modelManager = AccompanimentModelManager(platform: .macos)
     var songs: [Song] = []
     var folders: [LinkedFolder] = []
     var preview: ImportPreview?
@@ -34,6 +35,7 @@ enum LibrarySortDirection: String {
     private(set) var selectedSongID: String?
     private(set) var loadingSong: Song?
     var settings = false
+    var scrollToModelSectionTrigger = 0
     var search = ""
     var hasAccompaniment = false
     var sortField: LibrarySortField = .imported {
@@ -45,7 +47,7 @@ enum LibrarySortDirection: String {
     var editing: Song?
     var deleting: Song?
     var deletingLyrics: Song?
-    var autoGenerate = true
+    var autoGenerate = false
     var generating: String?
     var generationProgress = 0.0
     var generationFailures: [String: String] = [:]
@@ -74,7 +76,11 @@ enum LibrarySortDirection: String {
         if let data = preferences.data(forKey: "linked-folders") {
             folders = (try? JSONDecoder().decode([LinkedFolder].self, from: data)) ?? []
         }
-        autoGenerate = preferences.object(forKey: "auto-accompaniment") as? Bool ?? true
+        let storedAuto = preferences.object(forKey: "auto-accompaniment") as? Bool ?? false
+        autoGenerate = storedAuto && modelManager.activeReadyModelSpec != nil
+        if storedAuto && modelManager.activeReadyModelSpec == nil {
+            preferences.set(false, forKey: "auto-accompaniment")
+        }
         if let rawField = preferences.string(forKey: "library-sort-field"),
            let storedField = LibrarySortField(rawValue: rawField) {
             sortField = storedField
@@ -82,6 +88,12 @@ enum LibrarySortDirection: String {
         if let rawDir = preferences.string(forKey: "library-sort-direction"),
            let storedDir = LibrarySortDirection(rawValue: rawDir) {
             sortDirection = storedDir
+        }
+        player.onSkipTrack = { [weak self] delta in
+            self?.skipTrack(delta: delta)
+        }
+        player.onTrackCompleted = { [weak self] in
+            self?.handleTrackCompleted()
         }
         deviceLink.onTransferStateChanged = { [weak self] transferring in
             self?.handleTransferStateChanged(transferring)
@@ -137,6 +149,75 @@ enum LibrarySortDirection: String {
         if selectedSongID == nil, let song = preferredSong { select(song) }
     }
 
+    var canSkipTracks: Bool {
+        shownSongs.count > 1
+    }
+
+    func syncSkipCommands() {
+        player.setCanSkipTracks(canSkipTracks)
+    }
+
+    func adjacentSong(from currentID: String?, delta: Int) -> Song? {
+        let ordered = shownSongs
+        guard ordered.count > 1 else { return nil }
+        let idx: Int
+        if let currentID, let found = ordered.firstIndex(where: { $0.id == currentID }) {
+            idx = found
+        } else {
+            idx = delta >= 0 ? -1 : 0
+        }
+        let nextIndex = ((idx + delta) % ordered.count + ordered.count) % ordered.count
+        return ordered[nextIndex]
+    }
+
+    func skipTrack(delta: Int) {
+        let activeID = currentSong?.id ?? loadingSong?.id ?? selectedSongID
+        guard let next = adjacentSong(from: activeID, delta: delta) else {
+            showToast(L("playback.status.no_other_track"))
+            return
+        }
+        select(next, play: true)
+    }
+
+    func handleTrackCompleted() {
+        guard player.endMode == .sequence else { return }
+        if let next = adjacentSong(from: currentSong?.id, delta: 1), next.id != currentSong?.id {
+            select(next, play: true)
+        } else {
+            player.replay()
+        }
+    }
+
+    func cyclePlaybackEndMode() {
+        player.endMode = player.endMode.next
+        showToast(player.endMode.title)
+    }
+
+    func openModelDownloadSettings() {
+        settings = true
+        scrollToModelSectionTrigger += 1
+    }
+
+    func selectModel(_ id: AccompanimentModelID) {
+        modelManager.selectModel(id)
+        if !modelManager.isReady(id) && autoGenerate {
+            setAutoGenerate(false)
+        } else if modelManager.isReady(id) {
+            startNextGeneration()
+        }
+    }
+
+    func deleteLocalModel(_ id: AccompanimentModelID) {
+        if modelManager.selectedModelID == id {
+            setAutoGenerate(false)
+        }
+        modelManager.deleteModel(id)
+    }
+
+    func onSelectedModelReady() {
+        startNextGeneration()
+    }
+
     func restore() async {
         guard !initialized, let library else { return }
         initialized = true
@@ -148,6 +229,7 @@ enum LibrarySortDirection: String {
         saveFolders()
         songs = await library.list()
         storage = await library.storage()
+        syncSkipCommands()
         if selectedSongID == nil, let song = preferredSong {
             select(song)
         }
@@ -454,6 +536,7 @@ enum LibrarySortDirection: String {
         guard let library else { return }
         songs = await library.list()
         storage = await library.storage()
+        syncSkipCommands()
         if let id = currentSong?.id {
             do { player.refresh(try await library.prepare(id)) }
             catch { self.error = error.localizedDescription }
@@ -462,6 +545,13 @@ enum LibrarySortDirection: String {
     }
 
     func setAutoGenerate(_ enabled: Bool) {
+        if enabled && modelManager.activeReadyModelSpec == nil {
+            autoGenerate = false
+            preferences.set(false, forKey: "auto-accompaniment")
+            if generationIsAutomatic { generationTask?.cancel() }
+            showToast(L("model.toast.download_selected_first"))
+            return
+        }
         autoGenerate = enabled
         preferences.set(enabled, forKey: "auto-accompaniment")
         if enabled { generationFailures.removeAll(); startNextGeneration() }
@@ -470,6 +560,11 @@ enum LibrarySortDirection: String {
 
     func generate(_ song: Song) {
         guard song.accompaniment == nil, generating != song.id else { return }
+        guard modelManager.activeReadyModelSpec != nil else {
+            showToast(L("model.toast.download_selected_first"))
+            openModelDownloadSettings()
+            return
+        }
         generationFailures[song.id] = nil
         requested.insert(song.id)
         startNextGeneration()
@@ -485,7 +580,9 @@ enum LibrarySortDirection: String {
     }
 
     private func startNextGeneration() {
-        guard generationTask == nil, !transferPausedGeneration, let library else { return }
+        guard generationTask == nil, !transferPausedGeneration, let library,
+              let modelSpec = modelManager.activeReadyModelSpec,
+              let modelURL = modelManager.activeReadyModelURL else { return }
         let pending = songs.filter { $0.accompaniment == nil && generationFailures[$0.id] == nil }
         let next = pending.first { requested.contains($0.id) } ?? (autoGenerate ?
             pending.first { $0.id == currentSong?.id } ?? pending.first : nil)
@@ -505,13 +602,18 @@ enum LibrarySortDirection: String {
             do {
                 let track = try await library.prepare(song.id)
                 try Task.checkCancellation()
-                try await generateAccompanimentAsync(track, at: output) { [weak self] value in
+                try await generateAccompanimentAsync(
+                    track,
+                    modelURL: modelURL,
+                    modelID: modelSpec.id.rawValue,
+                    at: output
+                ) { [weak self] value in
                     Task { @MainActor [weak self] in
                         if self?.generating == song.id { self?.generationProgress = value }
                     }
                 }
                 try Task.checkCancellation()
-                try await library.publishGenerated(output, for: song.id)
+                try await library.publishGenerated(output, for: song.id, sourceLabel: modelSpec.id.rawValue)
                 await refresh()
             } catch is CancellationError {
                 // The next scan will retry when automatic generation is enabled again.

@@ -229,6 +229,7 @@ struct SegmentedPillControl<Selection: Hashable>: View {
     struct Item: Identifiable {
         let id: Selection
         let title: String
+        var disabled: Bool = false
     }
 
     let items: [Item]
@@ -245,12 +246,14 @@ struct SegmentedPillControl<Selection: Hashable>: View {
             ForEach(items) { item in
                 let selected = selection == item.id
                 Button {
+                    guard !item.disabled else { return }
                     Haptics.tick()
                     if selection != item.id {
                         withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.82)) {
                             selection = item.id
                         }
-                    } else if items.count == 2, let other = items.first(where: { $0.id != item.id }) {
+                    } else if items.count == 2,
+                              let other = items.first(where: { $0.id != item.id && !$0.disabled }) {
                         withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.82)) {
                             selection = other.id
                         }
@@ -262,9 +265,11 @@ struct SegmentedPillControl<Selection: Hashable>: View {
                         .minimumScaleFactor(0.72)
                         .padding(.horizontal, 4)
                         .foregroundStyle(
-                            selected
-                                ? (primaryIndicator ? palette.onPrimary : palette.ink)
-                                : palette.secondary
+                            item.disabled
+                                ? palette.muted.opacity(0.45)
+                                : (selected
+                                    ? (primaryIndicator ? palette.onPrimary : palette.ink)
+                                    : palette.secondary)
                         )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background {
@@ -277,6 +282,7 @@ struct SegmentedPillControl<Selection: Hashable>: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .disabled(item.disabled)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }

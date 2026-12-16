@@ -287,6 +287,7 @@ struct SettingsPanel: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var copiedXattr = false
+    @State private var deletingModelID: AccompanimentModelID?
 
     var body: some View {
         let language = AppLanguage.shared
@@ -307,33 +308,61 @@ struct SettingsPanel: View {
             .padding(.top, 20)
             .padding(.bottom, 14)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    appearanceCard
-                    accompanimentCard
-                    linkedFoldersCard
-                    deviceSyncCard
-                    storageCard
-                    languageCard(language)
-                    updateCard
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        appearanceCard
+                        accompanimentCard
+                            .id("accompaniment-model-card")
+                        linkedFoldersCard
+                        deviceSyncCard
+                        storageCard
+                        languageCard(language)
+                        updateCard
 
-                    Text(L("settings.version_fmt", AppUpdater.currentVersion))
-                        .font(.caption)
-                        .foregroundStyle(palette.muted)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 4)
-                        .padding(.bottom, 6)
+                        Text(L("settings.version_fmt", AppUpdater.currentVersion))
+                            .font(.caption)
+                            .foregroundStyle(palette.muted)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 4)
+                            .padding(.bottom, 6)
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 22)
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 22)
+                .scrollIndicators(.hidden)
+                .onChange(of: workspace.scrollToModelSectionTrigger) { _, _ in
+                    withAnimation {
+                        proxy.scrollTo("accompaniment-model-card", anchor: .top)
+                    }
+                }
             }
-            .scrollIndicators(.hidden)
         }
         .frame(width: 540, height: 610)
         .foregroundStyle(palette.ink)
         .tint(palette.primary)
         .background(palette.bg)
         .presentationBackground(palette.bg)
+        .alert(
+            L("model.delete.title"),
+            isPresented: Binding(
+                get: { deletingModelID != nil },
+                set: { if !$0 { deletingModelID = nil } }
+            )
+        ) {
+            Button(L("common.cancel"), role: .cancel) {
+                deletingModelID = nil
+            }
+            Button(L("common.delete"), role: .destructive) {
+                if let id = deletingModelID {
+                    workspace.deleteLocalModel(id)
+                    workspace.showToast(L("model.toast.deleted"))
+                }
+                deletingModelID = nil
+            }
+        } message: {
+            Text(L("model.delete.message"))
+        }
     }
 
     private var appearanceCard: some View {
@@ -404,11 +433,18 @@ struct SettingsPanel: View {
 
     private var accompanimentCard: some View {
         let complete = workspace.songs.count { $0.accompaniment != nil }
+        let selectedReady = workspace.modelManager.activeReadyModelSpec != nil
         return MorandiCard(palette: palette) {
             Text(L("settings.accompaniment"))
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(palette.ink)
                 .accessibilityAddTraits(.isHeader)
+
+            VStack(spacing: 8) {
+                ForEach(workspace.modelManager.availableSpecs) { spec in
+                    macModelRow(for: spec)
+                }
+            }
 
             HStack {
                 Text(L("settings.auto_generate"))
@@ -417,10 +453,14 @@ struct SettingsPanel: View {
                     .accessibilityHidden(true)
                 Spacer()
                 MorandiToggle(
-                    isOn: Binding(get: { workspace.autoGenerate }, set: workspace.setAutoGenerate),
+                    isOn: Binding(
+                        get: { selectedReady && workspace.autoGenerate },
+                        set: workspace.setAutoGenerate
+                    ),
                     palette: palette,
                     accessibilityLabel: L("settings.auto_generate")
                 )
+                .opacity(selectedReady ? 1 : 0.6)
             }
 
             HStack {
@@ -470,6 +510,120 @@ struct SettingsPanel: View {
                     .buttonStyle(TonalCapsuleButtonStyle(palette: palette, variant: .tint, height: 30, horizontalPadding: 12, fontSize: 12))
                 }
             }
+        }
+    }
+
+    private func macModelRow(for spec: AccompanimentModelSpec) -> some View {
+        let selected = workspace.modelManager.selectedModelID == spec.id
+        let state = workspace.modelManager.state(for: spec.id)
+        let titleKey = spec.id == .htDemucs ? "model.ht.title" : "model.kim.title"
+        let descKey = spec.id == .htDemucs ? "model.ht.desc_mac" : "model.kim.desc_mac"
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Button {
+                    workspace.selectModel(spec.id)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(selected ? palette.primary : palette.muted)
+                        Text(L(titleKey))
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(palette.ink)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 6)
+
+                Text(macModelStatusLabel(state))
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(state.isReady || state.isBusy ? palette.primary : palette.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(state.isReady || state.isBusy ? palette.tint : palette.surface, in: Capsule())
+
+                switch state {
+                case .notDownloaded:
+                    Button(L("model.action.download_short")) {
+                        workspace.selectModel(spec.id)
+                        workspace.modelManager.download(spec.id)
+                    }
+                    .buttonStyle(TonalCapsuleButtonStyle(
+                        palette: palette,
+                        variant: selected ? .prominent : .tint,
+                        height: 28,
+                        horizontalPadding: 11,
+                        fontSize: 12
+                    ))
+                case .failed:
+                    Button(L("common.retry")) {
+                        workspace.selectModel(spec.id)
+                        workspace.modelManager.download(spec.id)
+                    }
+                    .buttonStyle(TonalCapsuleButtonStyle(palette: palette, variant: .prominent, height: 28, horizontalPadding: 11, fontSize: 12))
+                case .downloading, .verifying:
+                    Button(L("model.action.cancel")) {
+                        workspace.modelManager.cancelDownload(spec.id)
+                    }
+                    .buttonStyle(TonalCapsuleButtonStyle(palette: palette, variant: .neutral, height: 28, horizontalPadding: 11, fontSize: 12))
+                case .ready:
+                    Button(L("common.delete")) {
+                        deletingModelID = spec.id
+                    }
+                    .buttonStyle(TonalCapsuleButtonStyle(palette: palette, variant: .neutral, height: 28, horizontalPadding: 11, fontSize: 12))
+                }
+            }
+
+            if case .failed(let errorMessage) = state {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundStyle(palette.danger)
+            } else {
+                Text(L(descKey))
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.secondary)
+            }
+
+            if case .downloading(let progress, let written, let expected) = state {
+                let writtenStr = formatBytes(written)
+                Text(expected > 0
+                     ? L("model.download.bytes_progress", writtenStr, formatBytes(expected))
+                     : L("model.download.bytes_only", writtenStr))
+                    .font(.caption)
+                    .foregroundStyle(palette.secondary)
+                    .monospacedDigit()
+                ProgressView(value: progress)
+                    .tint(palette.primary)
+            } else if case .verifying = state {
+                Text(L("model.desc.verifying"))
+                    .font(.caption)
+                    .foregroundStyle(palette.secondary)
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(palette.surfaceVariant.opacity(selected ? 1.0 : 0.65))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(selected ? palette.primary.opacity(0.35) : Color.clear, lineWidth: 1)
+                }
+        )
+    }
+
+    private func macModelStatusLabel(_ state: ModelDownloadState) -> String {
+        switch state {
+        case .notDownloaded, .failed:
+            return L("model.status.missing")
+        case .downloading(let progress, _, _):
+            return L("model.status.downloading_pct", min(100, max(0, Int((progress * 100.0).rounded()))))
+        case .verifying:
+            return L("model.status.verifying")
+        case .ready(let bytes):
+            return L("model.status.ready_size", formatBytes(max(1, bytes)))
         }
     }
 

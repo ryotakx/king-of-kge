@@ -35,6 +35,47 @@ import UniformTypeIdentifiers
                 }
                 .keyboardShortcut("\\", modifiers: .command)
             }
+            CommandMenu(L("menu.playback")) {
+                let disabled = workspace.player.track == nil || workspace.loadingSong != nil
+                Button(L("menu.play_pause")) {
+                    workspace.player.toggle()
+                }
+                .disabled(disabled)
+
+                Button(L("menu.replay")) {
+                    workspace.player.replay()
+                }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(disabled)
+
+                Button(L("menu.toggle_loop")) {
+                    if !workspace.player.toggleLoop() {
+                        workspace.showToast(L("loop.hint.invalid_apply"))
+                    }
+                }
+                .keyboardShortcut("l", modifiers: .command)
+                .disabled(disabled)
+
+                Divider()
+
+                Button(L("cd.prev_track")) {
+                    workspace.skipTrack(delta: -1)
+                }
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(!workspace.canSkipTracks)
+
+                Button(L("cd.next_track")) {
+                    workspace.skipTrack(delta: 1)
+                }
+                .keyboardShortcut("]", modifiers: .command)
+                .disabled(!workspace.canSkipTracks)
+
+                Button(L("menu.cycle_end_mode")) {
+                    workspace.cyclePlaybackEndMode()
+                }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+                .disabled(disabled)
+            }
         }
     }
 }
@@ -64,10 +105,40 @@ import UniformTypeIdentifiers
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let workspace = self?.workspace, workspace.player.track != nil, workspace.loadingSong == nil,
                   let window = NSApp.mainWindow, event.window === window, window.attachedSheet == nil,
-                  event.charactersIgnoringModifiers == " ", !(window.firstResponder is NSTextView),
-                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return event }
-            if !event.isARepeat { workspace.player.toggle() }
-            return nil
+                  !(window.firstResponder is NSTextView),
+                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                  let chars = event.charactersIgnoringModifiers?.lowercased() else {
+                return event
+            }
+            guard !event.isARepeat else { return nil }
+            switch chars {
+            case " ":
+                workspace.player.toggle()
+                return nil
+            case "r":
+                workspace.player.replay()
+                return nil
+            case "l":
+                if !workspace.player.toggleLoop() {
+                    workspace.showToast(L("loop.hint.invalid_apply"))
+                }
+                return nil
+            case "[":
+                if workspace.canSkipTracks {
+                    workspace.skipTrack(delta: -1)
+                }
+                return nil
+            case "]":
+                if workspace.canSkipTracks {
+                    workspace.skipTrack(delta: 1)
+                }
+                return nil
+            case "m":
+                workspace.cyclePlaybackEndMode()
+                return nil
+            default:
+                return event
+            }
         }
     }
 
@@ -186,6 +257,15 @@ struct WorkspaceView: View {
             Button(L("common.ok"), role: .cancel) {}
         } message: { Text(workspace.error ?? workspace.player.failure ?? "") }
         .onReceive(saveTick) { _ in Task { await workspace.remember() } }
+        .onChange(of: workspace.canSkipTracks, initial: true) { _, _ in
+            workspace.syncSkipCommands()
+        }
+        .onChange(of: workspace.modelManager.activeReadyModelSpec != nil) { wasReady, isReady in
+            if !wasReady && isReady {
+                workspace.onSelectedModelReady()
+                workspace.showToast(L("model.toast.ready"))
+            }
+        }
         .overlay(alignment: .bottom) {
             if let toast = workspace.toastMessage {
                 Text(toast)

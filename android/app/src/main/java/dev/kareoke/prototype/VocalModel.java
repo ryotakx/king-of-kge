@@ -1,17 +1,16 @@
 package dev.kareoke.prototype;
 
+import ai.onnxruntime.NodeInfo;
 import ai.onnxruntime.OnnxTensor;
 import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtException;
 import ai.onnxruntime.OrtSession;
+import ai.onnxruntime.TensorInfo;
 import android.content.Context;
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
@@ -19,10 +18,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 
 final class VocalModel implements AutoCloseable {
-    static final String VERSION = "htdemucs-v2";
-    private static final String ASSET = "models/htdemucs.onnx";
-    private static final String LEGACY_VERSION = "htdemucs-v1";
-    private static final long MODEL_BYTES = 165_612_636;
+    static final String VERSION = AccompanimentModelStore.HT_DEMUCS_ID;
     private static final int SEGMENT = 343_980;
     private static final long[] INPUT_SHAPE = {1, 2, SEGMENT};
     private static final long[] OUTPUT_SHAPE = {1, 4, 2, SEGMENT};
@@ -30,9 +26,14 @@ final class VocalModel implements AutoCloseable {
     private final ByteBuffer output = buffer(8 * SEGMENT * Float.BYTES);
     private final OrtEnvironment environment;
     private final OrtSession session;
+    private final String inputName;
+    private final String outputName;
 
     VocalModel(Context context) throws IOException, OrtException {
-        File model = materialize(context);
+        File model = AccompanimentModelStore.readyModelFile(context);
+        if (model == null) {
+            throw new IOException("Accompaniment model is not downloaded");
+        }
         environment = OrtEnvironment.getEnvironment();
         try (OrtSession.SessionOptions options = new OrtSession.SessionOptions()) {
             int threads = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
@@ -42,6 +43,25 @@ final class VocalModel implements AutoCloseable {
             options.setCPUArenaAllocator(false);
             options.setMemoryPatternOptimization(false);
             session = environment.createSession(model.getAbsolutePath(), options);
+        }
+        this.inputName = resolvePortName(session.getInputNames(), "mix");
+        this.outputName = resolvePortName(session.getOutputNames(), "stems");
+        validateModelContract();
+    }
+
+    private static String resolvePortName(java.util.Set<String> names, String preferred) throws OrtException {
+        if (names == null || names.isEmpty()) return preferred;
+        if (names.contains(preferred)) return preferred;
+        return names.iterator().next();
+    }
+
+    private void validateModelContract() throws OrtException, IOException {
+        NodeInfo outInfo = session.getOutputInfo().get(outputName);
+        if (outInfo != null && outInfo.getInfo() instanceof TensorInfo tensorInfo) {
+            long[] shape = tensorInfo.getShape();
+            if (shape != null && shape.length == 4 && shape[1] > 0 && shape[1] != 4) {
+                throw new IOException("Unsupported Android separation output stem count: " + shape[1]);
+            }
         }
     }
 
@@ -55,8 +75,8 @@ final class VocalModel implements AutoCloseable {
              OnnxTensor modelOutput = OnnxTensor.createTensor(environment, output.asFloatBuffer(), OUTPUT_SHAPE);
              SeparatedFlacWriter writer = new SeparatedFlacWriter(destination, original.sampleRate,
                      original.channels, canceled)) {
-            Map<String, OnnxTensor> inputs = Collections.singletonMap("mix", modelInput);
-            Map<String, OnnxTensor> outputs = Collections.singletonMap("stems", modelOutput);
+            Map<String, OnnxTensor> inputs = Collections.singletonMap(inputName, modelInput);
+            Map<String, OnnxTensor> outputs = Collections.singletonMap(outputName, modelOutput);
             long framesWritten = 0;
             while (true) {
                 checkCanceled(canceled);
@@ -72,22 +92,6 @@ final class VocalModel implements AutoCloseable {
         } finally {
             NativeVocalSeparation.close(reader);
         }
-    }
-
-    private static File materialize(Context context) throws IOException {
-        File destination = new File(context.getCodeCacheDir(), VERSION + ".onnx");
-        if (destination.length() == MODEL_BYTES) return destination;
-        File staging = new File(context.getCodeCacheDir(), VERSION + ".part");
-        try (InputStream source = context.getAssets().open(ASSET)) {
-            Files.copy(source, staging.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            if (staging.length() != MODEL_BYTES) throw new IOException("Invalid model asset length");
-            Files.move(staging.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            Files.deleteIfExists(new File(context.getCodeCacheDir(), LEGACY_VERSION + ".onnx").toPath());
-            Files.deleteIfExists(new File(context.getCodeCacheDir(), LEGACY_VERSION + ".part").toPath());
-        } finally {
-            Files.deleteIfExists(staging.toPath());
-        }
-        return destination;
     }
 
     private static ByteBuffer buffer(int bytes) {

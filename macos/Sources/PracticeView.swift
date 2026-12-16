@@ -112,6 +112,20 @@ struct PracticeView: View {
             Spacer(minLength: 8)
 
             HStack(spacing: 8) {
+                let endHighlighted = workspace.player.endMode != .stop
+                Button {
+                    workspace.cyclePlaybackEndMode()
+                } label: {
+                    Image(systemName: workspace.player.endMode.symbolName)
+                        .font(.system(size: 13.5, weight: .bold))
+                        .frame(width: 34, height: 34)
+                        .foregroundStyle(endHighlighted ? palette.primary : palette.secondary)
+                        .background(endHighlighted ? palette.tint : palette.surfaceVariant, in: Circle())
+                }
+                .buttonStyle(SpringPressButtonStyle())
+                .accessibilityLabel(L("cd.playback_end_mode", workspace.player.endMode.title))
+                .help(L("cd.playback_end_mode", workspace.player.endMode.title))
+
                 if !romajiAssets.isEmpty {
                     Button {
                         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
@@ -604,6 +618,10 @@ struct PracticeView: View {
             return "A–B · \(player.completed)/\(practice.rounds == 0 ? "∞" : String(practice.rounds))"
         }
         if practice.b > practice.a { return L("practice.status.ab_set") }
+        if currentSong.accompaniment == nil, workspace.generating == currentSong.id {
+            let pct = min(99, max(0, Int((workspace.generationProgress * 100.0).rounded())))
+            return L("practice.accomp.generating", pct)
+        }
         return nil
     }
 
@@ -638,7 +656,18 @@ struct PracticeView: View {
     }
 
     private var mainTransportRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
+            Button {
+                workspace.skipTrack(delta: -1)
+            } label: {
+                Image(systemName: "backward.end.fill")
+                    .font(.system(size: 13.5, weight: .semibold))
+            }
+            .buttonStyle(TonalIconButtonStyle(palette: palette, size: 34))
+            .disabled(!workspace.canSkipTracks)
+            .accessibilityLabel(L("cd.prev_track"))
+            .help(L("cd.prev_track"))
+
             Button(action: player.replay) {
                 Image(systemName: "arrow.counterclockwise")
                     .font(.system(size: 14.5, weight: .semibold))
@@ -673,6 +702,17 @@ struct PracticeView: View {
             .buttonStyle(TonalIconButtonStyle(palette: palette, size: 36, active: practice.enabled))
             .accessibilityLabel(L(practice.enabled ? "practice.loop_toggle.on.a11y" : "practice.loop_toggle.off.a11y"))
             .help(L(practice.enabled ? "practice.loop_toggle.on.help" : "practice.loop_toggle.off.help"))
+
+            Button {
+                workspace.skipTrack(delta: 1)
+            } label: {
+                Image(systemName: "forward.end.fill")
+                    .font(.system(size: 13.5, weight: .semibold))
+            }
+            .buttonStyle(TonalIconButtonStyle(palette: palette, size: 34))
+            .disabled(!workspace.canSkipTracks)
+            .accessibilityLabel(L("cd.next_track"))
+            .help(L("cd.next_track"))
         }
     }
 
@@ -704,37 +744,17 @@ struct PracticeView: View {
 
     @ViewBuilder
     private var vocalMixPill: some View {
-        if currentSong.accompaniment != nil {
-            SplitVocalMixPill(
-                mix: practice.mix,
-                vocalSolo: practice.vocalSolo,
-                palette: palette,
-                onCycle: cycleMix,
-                onOpenSheet: { openTool(.mix) }
-            )
-            .popover(isPresented: presenting(.mix), arrowEdge: .top) {
-                mixPopover
-            }
-        } else if workspace.generating == currentSong.id {
-            Button {
-                workspace.settings = true
-            } label: {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.mini)
-                    Text(L("practice.accomp.generating", Int(workspace.generationProgress * 100)))
-                        .monospacedDigit()
-                }
-            }
-            .buttonStyle(TonalCapsuleButtonStyle(palette: palette, variant: .neutral, height: 34, horizontalPadding: 12, fontSize: 12))
-            .help(L("practice.accomp.generating.help"))
-        } else {
-            Button {
-                workspace.generate(currentSong)
-            } label: {
-                Label(L(workspace.generationFailures[currentSong.id] == nil ? "song.action.generate_accompaniment" : "practice.accomp.retry"), systemImage: "waveform")
-            }
-            .buttonStyle(TonalCapsuleButtonStyle(palette: palette, variant: .neutral, height: 34, horizontalPadding: 12, fontSize: 12))
-            .help(L("practice.accomp.generate.help"))
+        let hasAccomp = currentSong.accompaniment != nil
+        SplitVocalMixPill(
+            mix: hasAccomp ? practice.mix : 0,
+            vocalSolo: hasAccomp && practice.vocalSolo,
+            hasAccompaniment: hasAccomp,
+            palette: palette,
+            onCycle: cycleMix,
+            onOpenSheet: { openTool(.mix) }
+        )
+        .popover(isPresented: presenting(.mix), arrowEdge: .top) {
+            mixPopover
         }
     }
 
@@ -771,6 +791,10 @@ struct PracticeView: View {
     }
 
     private func cycleMix() {
+        guard currentSong.accompaniment != nil else {
+            openTool(.mix)
+            return
+        }
         let currentVocal = VocalMixHelper.vocalPercent(fromMix: practice.mix)
         let rememberedHalf = Int((halfMic * 100.0).rounded())
         let next = VocalMixHelper.nextCycleState(
@@ -899,11 +923,20 @@ struct PracticeView: View {
     }
 
     private var mixPopover: some View {
-        let vocalPercent = VocalMixHelper.vocalPercent(fromMix: practice.mix)
-        let vocalSolo = practice.vocalSolo
+        let hasAccomp = currentSong.accompaniment != nil
+        let modelReady = workspace.modelManager.activeReadyModelSpec != nil
+        let isGenerating = workspace.generating == currentSong.id
+        let genPct = min(99, max(0, Int((workspace.generationProgress * 100.0).rounded())))
+
+        let vocalPercent = hasAccomp ? VocalMixHelper.vocalPercent(fromMix: practice.mix) : 100
+        let vocalSolo = hasAccomp && practice.vocalSolo
         let modeBinding = Binding<Int>(
-            get: { VocalMixHelper.modeIndex(for: vocalPercent, vocalSolo: vocalSolo) },
+            get: {
+                guard hasAccomp else { return 0 }
+                return VocalMixHelper.modeIndex(for: vocalPercent, vocalSolo: vocalSolo)
+            },
             set: { idx in
+                guard hasAccomp else { return }
                 if idx == 3 {
                     player.vocalSolo(true)
                     return
@@ -922,6 +955,7 @@ struct PracticeView: View {
         let vocalBinding = Binding<Double>(
             get: { Double(vocalPercent) },
             set: { next in
+                guard hasAccomp else { return }
                 let clamped = VocalMixHelper.clampVocalPercent(Int(next.rounded()))
                 if player.practice.vocalSolo { player.vocalSolo(false) }
                 if clamped > 0 && clamped < 100 {
@@ -950,12 +984,72 @@ struct PracticeView: View {
                 .accessibilityLabel(L("tuning.play_pause.a11y"))
             }
 
+            if !hasAccomp {
+                VStack(alignment: .leading, spacing: 8) {
+                    if isGenerating {
+                        Text(L("mix.banner.generating_title", genPct))
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(palette.ink)
+                        Text(L("mix.banner.generating_desc"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        ProgressView(value: workspace.generationProgress)
+                            .tint(palette.primary)
+                    } else if !modelReady {
+                        Text(L("mix.banner.no_model_title"))
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(palette.ink)
+                        Text(L("mix.banner.no_model_desc"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            Button(L("action.go_download_model")) {
+                                tool = nil
+                                workspace.openModelDownloadSettings()
+                            }
+                            .buttonStyle(TonalCapsuleButtonStyle(palette: palette, variant: .prominent, height: 32, horizontalPadding: 12, fontSize: 12, fullWidth: true))
+
+                            Button(L("action.import_accomp")) {
+                                tool = nil
+                                workspace.chooseSidecar(currentSong, lyrics: false)
+                            }
+                            .buttonStyle(TonalCapsuleButtonStyle(palette: palette, variant: .neutral, height: 32, horizontalPadding: 12, fontSize: 12, fullWidth: true))
+                        }
+                    } else {
+                        Text(L("mix.banner.no_accomp_title"))
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(palette.ink)
+                        Text(L("mix.banner.no_accomp_desc"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            Button(L("action.generate_accomp")) {
+                                workspace.generate(currentSong)
+                            }
+                            .buttonStyle(TonalCapsuleButtonStyle(palette: palette, variant: .prominent, height: 32, horizontalPadding: 12, fontSize: 12, fullWidth: true))
+
+                            Button(L("action.import_accomp")) {
+                                tool = nil
+                                workspace.chooseSidecar(currentSong, lyrics: false)
+                            }
+                            .buttonStyle(TonalCapsuleButtonStyle(palette: palette, variant: .neutral, height: 32, horizontalPadding: 12, fontSize: 12, fullWidth: true))
+                        }
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.surfaceVariant, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+
             SegmentedPillControl(
                 items: [
                     .init(id: 0, title: L("mix.mode.original")),
-                    .init(id: 1, title: L("mix.mode.half")),
-                    .init(id: 2, title: L("mix.mode.pure")),
-                    .init(id: 3, title: L("mix.vocal_solo"))
+                    .init(id: 1, title: L("mix.mode.half"), disabled: !hasAccomp),
+                    .init(id: 2, title: L("mix.mode.pure"), disabled: !hasAccomp),
+                    .init(id: 3, title: L("mix.vocal_solo"), disabled: !hasAccomp)
                 ],
                 selection: modeBinding,
                 palette: palette,
@@ -975,11 +1069,12 @@ struct PracticeView: View {
                         .monospacedDigit()
                 }
                 MorandiSlider(value: vocalBinding, range: 0...100, step: 1, palette: palette) { editing in
-                    if !editing && !player.practice.vocalSolo {
+                    if !editing && hasAccomp && !player.practice.vocalSolo {
                         player.mix(VocalMixHelper.mix(fromVocalPercent: VocalMixHelper.vocalPercent(fromMix: player.practice.mix)))
                     }
                 }
-                .opacity(vocalSolo ? 0.55 : 1)
+                .disabled(!hasAccomp || vocalSolo)
+                .opacity(!hasAccomp ? 0.42 : (vocalSolo ? 0.55 : 1))
                 HStack {
                     Text(L("mix.end.pure"))
                     Spacer()
@@ -991,17 +1086,19 @@ struct PracticeView: View {
                 HStack(spacing: 6) {
                     ForEach(VocalMixHelper.presets, id: \.self) { percent in
                         Button("\(percent)%") {
+                            guard hasAccomp else { return }
                             player.vocalSolo(false)
                             if percent > 0 && percent < 100 {
                                 halfMic = Double(percent) / 100.0
                             }
                             player.mix(VocalMixHelper.mix(fromVocalPercent: percent))
                         }
-                        .buttonStyle(PopoverChipButtonStyle(palette: palette, selected: !vocalSolo && vocalPercent == percent))
+                        .buttonStyle(PopoverChipButtonStyle(palette: palette, selected: hasAccomp && !vocalSolo && vocalPercent == percent))
                     }
                 }
+                .disabled(!hasAccomp)
                 .padding(.top, 4)
-                .opacity(vocalSolo ? 0.55 : 1)
+                .opacity(!hasAccomp ? 0.42 : (vocalSolo ? 0.55 : 1))
             }
             .padding(14)
             .background(palette.surfaceVariant, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -1397,6 +1494,7 @@ private struct LyricRowView: View {
 private struct SplitVocalMixPill: View {
     let mix: Double
     let vocalSolo: Bool
+    let hasAccompaniment: Bool
     let palette: Palette
     let onCycle: () -> Void
     let onOpenSheet: () -> Void
@@ -1404,33 +1502,45 @@ private struct SplitVocalMixPill: View {
     @State private var leftHovered = false
     @State private var rightHovered = false
 
-    private var vocalPercent: Int { VocalMixHelper.vocalPercent(fromMix: mix) }
+    private var vocalPercent: Int {
+        hasAccompaniment ? VocalMixHelper.vocalPercent(fromMix: mix) : 100
+    }
+
+    private var effectiveSolo: Bool {
+        hasAccompaniment && vocalSolo
+    }
 
     private var label: String {
-        VocalMixHelper.pillLabel(for: vocalPercent, vocalSolo: vocalSolo)
+        VocalMixHelper.pillLabel(for: vocalPercent, vocalSolo: effectiveSolo)
     }
 
     private var bg: Color {
-        if vocalSolo || vocalPercent <= 0 { return palette.primary }
+        if effectiveSolo || vocalPercent <= 0 { return palette.primary }
         if vocalPercent >= 100 { return palette.surfaceVariant }
         return palette.tint
     }
 
     private var fg: Color {
-        if vocalSolo || vocalPercent <= 0 { return palette.onPrimary }
+        if effectiveSolo || vocalPercent <= 0 { return palette.onPrimary }
         if vocalPercent >= 100 { return palette.ink }
         return palette.primary
     }
 
     private var divColor: Color {
-        if vocalSolo || vocalPercent <= 0 { return palette.onPrimary.opacity(0.32) }
+        if effectiveSolo || vocalPercent <= 0 { return palette.onPrimary.opacity(0.32) }
         if vocalPercent >= 100 { return palette.outline }
         return palette.primary.opacity(0.26)
     }
 
     var body: some View {
         HStack(spacing: 0) {
-            Button(action: onCycle) {
+            Button {
+                if hasAccompaniment {
+                    onCycle()
+                } else {
+                    onOpenSheet()
+                }
+            } label: {
                 Text(label)
                     .font(.system(size: 12, weight: .bold))
                     .monospacedDigit()

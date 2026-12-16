@@ -76,16 +76,17 @@ final class KareokeiOSTests: XCTestCase {
         let rendered = kAudioRender(engine, &buffer)
         XCTAssertGreaterThan(rendered, 0)
 
-        // Verify bundled HT Demucs ONNX + iOS ExtAudioFile FLAC writer end-to-end
-        guard let model = Bundle.main.url(forResource: "htdemucs", withExtension: "onnx") else {
-            XCTFail("Missing htdemucs.onnx in app bundle")
-            return
+        // v1.7 strips .onnx models from app bundles; optionally exercise generation when KAREOKE_HTDEMUCS_FILE is provided.
+        XCTAssertNil(Bundle.main.url(forResource: "htdemucs", withExtension: "onnx"), "htdemucs.onnx must not be bundled in app resources")
+        if let modelPath = ProcessInfo.processInfo.environment["KAREOKE_HTDEMUCS_FILE"],
+           !modelPath.isEmpty,
+           FileManager.default.isReadableFile(atPath: modelPath) {
+            let backing = dir.appendingPathComponent("sine.instrumental.flac")
+            var errBuf = [CChar](repeating: 0, count: 512)
+            let ok = kAudioGenerateAccompaniment(nil, modelPath, wav.path, backing.path, nil, nil, &errBuf, UInt32(errBuf.count))
+            XCTAssertTrue(ok, "HT Demucs generation failed: \(String(cString: errBuf))")
+            XCTAssertTrue(kAudioValidateCompanion(backing.path, info))
         }
-        let backing = dir.appendingPathComponent("sine.instrumental.flac")
-        var errBuf = [CChar](repeating: 0, count: 512)
-        let ok = kAudioGenerateAccompaniment(nil, model.path, wav.path, backing.path, nil, nil, &errBuf, UInt32(errBuf.count))
-        XCTAssertTrue(ok, "HT Demucs generation failed: \(String(cString: errBuf))")
-        XCTAssertTrue(kAudioValidateCompanion(backing.path, info))
     }
 
     func testLyricsAndNcmDecoder() throws {
@@ -871,5 +872,39 @@ final class KareokeiOSTests: XCTestCase {
         XCTAssertFalse(kAudioSetPitchAndSpeed(engine, 9.0, 1.0))
         XCTAssertFalse(kAudioSetPitchAndSpeed(engine, 0.0, 2.0))
         XCTAssertGreaterThan(kAudioRender(engine, &block), 0)
+    }
+
+    @MainActor
+    func testIdleTimerCoordinatorReferenceMergingAndPlaybackEndMode() {
+        IdleTimerCoordinator.shared.set(.practicePlayback, active: false)
+        IdleTimerCoordinator.shared.set(.deviceTransfer, active: false)
+        XCTAssertFalse(IdleTimerCoordinator.shared.isKeepAwakeActive)
+
+        IdleTimerCoordinator.shared.set(.practicePlayback, active: true)
+        IdleTimerCoordinator.shared.set(.deviceTransfer, active: true)
+        XCTAssertTrue(IdleTimerCoordinator.shared.isKeepAwakeActive)
+
+        // Stopping device transfer must NOT disable screen-awake while practice is playing.
+        IdleTimerCoordinator.shared.set(.deviceTransfer, active: false)
+        XCTAssertTrue(IdleTimerCoordinator.shared.isKeepAwakeActive)
+        XCTAssertEqual(IdleTimerCoordinator.shared.activeReasons, [.practicePlayback])
+
+        IdleTimerCoordinator.shared.set(.practicePlayback, active: false)
+        XCTAssertFalse(IdleTimerCoordinator.shared.isKeepAwakeActive)
+
+        var mode = PlaybackEndMode.stop
+        mode = mode.next
+        XCTAssertEqual(mode, .repeatOne)
+        mode = mode.next
+        XCTAssertEqual(mode, .sequence)
+        mode = mode.next
+        XCTAssertEqual(mode, .stop)
+
+        // Guard against writing mix/vocalSolo when no track / accompaniment is loaded.
+        let playback = Playback()
+        playback.mix(0.75)
+        playback.vocalSolo(true)
+        XCTAssertEqual(playback.practice.mix, 0.0)
+        XCTAssertFalse(playback.practice.vocalSolo)
     }
 }

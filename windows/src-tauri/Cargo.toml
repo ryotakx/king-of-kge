@@ -1,0 +1,30 @@
+[package]
+name = "king-of-kge"
+version = "1.7.0"
+description = "K歌之王 Windows 桌面练唱端"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[lib]
+name = "king_of_kge_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[workspace]
+members = ["kareoke-core"]
+resolver = "2"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+cpal = "0.15"
+kareoke-core = { path = "kareoke-core" }
+parking_lot = "0.12"
+raw-window-handle = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tokio = { version = "1", features = ["full"] }

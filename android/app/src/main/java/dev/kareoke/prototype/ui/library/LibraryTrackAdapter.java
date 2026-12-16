@@ -69,6 +69,8 @@ public final class LibraryTrackAdapter extends RecyclerView.Adapter<LibraryTrack
                         && Objects.equals(a.track.artist, b.track.artist)
                         && a.hasAccompaniment == b.hasAccompaniment
                         && a.hasLyrics == b.hasLyrics
+                        && a.generatingPercent == b.generatingPercent
+                        && a.accompanimentFailed == b.accompanimentFailed
                         && Math.rint(a.semitones) == Math.rint(b.semitones)
                         && Math.abs(a.speed - b.speed) < 0.005
                         && a.loopEnabled == b.loopEnabled;
@@ -140,6 +142,15 @@ public final class LibraryTrackAdapter extends RecyclerView.Adapter<LibraryTrack
         h.badgesRow.removeAllViews();
         if (item.hasAccompaniment) {
             addBadge(h.badgesRow, ctx.getString(R.string.badge_accompaniment), palette.surfaceAccentTint, palette.primary);
+        } else if (item.generatingPercent >= 0 && item.generatingPercent < 100) {
+            addBadge(h.badgesRow, ctx.getString(R.string.badge_accompaniment_generating, item.generatingPercent),
+                    palette.surfaceAccentTint, palette.primary);
+        } else if (item.accompanimentFailed) {
+            addBadge(h.badgesRow, ctx.getString(R.string.badge_accompaniment_failed),
+                    palette.dangerTint, palette.danger);
+        }
+        if (item.hasLyrics) {
+            addBadge(h.badgesRow, ctx.getString(R.string.badge_lyrics), palette.surfaceVariant, palette.inkSecondary);
         }
         String tuned = UiUtil.formatTrackBadgeSummary(ctx, item.semitones, item.speed);
         if (!tuned.isEmpty()) {

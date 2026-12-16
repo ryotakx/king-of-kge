@@ -14,8 +14,8 @@ android {
         applicationId 'io.github.ryotakx.kingofkge'
         minSdk 27
         targetSdk 35
-        versionCode 19
-        versionName '1.6.0'
+        versionCode 20
+        versionName '1.7.0'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         externalNativeBuild { cmake { cppFlags '-std=c++17 -O2 -DNDEBUG' } }
@@ -24,6 +24,9 @@ android {
                 arguments += ["room.schemaLocation": "$projectDir/schemas"]
             }
         }
+    }
+    androidResources {
+        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:!*onnx'
     }
     signingConfigs {
         if (keystorePropertiesFile.isFile()) {

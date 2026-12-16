@@ -13,7 +13,62 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <stdio.h>
+#include <string>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+static inline std::wstring utf8ToWide(const char* path) {
+    if (!path || !path[0]) return std::wstring();
+    int len = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
+    if (len <= 0) return std::wstring();
+    std::wstring wide(static_cast<size_t>(len), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, path, -1, wide.data(), len);
+    if (!wide.empty() && wide.back() == L'\0') wide.pop_back();
+    return wide;
+}
+
+static inline FILE* openFileReadBinary(const char* path) {
+    std::wstring wide = utf8ToWide(path);
+    if (wide.empty()) return nullptr;
+    return _wfopen(wide.c_str(), L"rb");
+}
+
+static inline drflac* openFlacFile(const char* path) {
+    std::wstring wide = utf8ToWide(path);
+    if (wide.empty()) return nullptr;
+    return drflac_open_file_w(wide.c_str(), nullptr);
+}
+
+static inline bool seekFile64(FILE* file, int64_t offset, int origin) {
+    return _fseeki64(file, static_cast<long long>(offset), origin) == 0;
+}
+
+static inline int64_t tellFile64(FILE* file) {
+    return static_cast<int64_t>(_ftelli64(file));
+}
+#else
+static inline FILE* openFileReadBinary(const char* path) {
+    return std::fopen(path, "rb");
+}
+
+static inline drflac* openFlacFile(const char* path) {
+    return drflac_open_file(path, nullptr);
+}
+
+static inline bool seekFile64(FILE* file, int64_t offset, int origin) {
+    return fseeko(file, static_cast<off_t>(offset), origin) == 0;
+}
+
+static inline int64_t tellFile64(FILE* file) {
+    return static_cast<int64_t>(ftello(file));
+}
+#endif
 
 using RubberBand::RubberBandStretcher;
 constexpr size_t BLOCK = 512;
@@ -41,7 +96,7 @@ struct AccompanimentSource {
     uint64_t cursor = 0;
 
     AccompanimentSource(const char* path, int rate, int channels, uint64_t frames)
-            : file(drflac_open_file(path, nullptr), drflac_close) {
+            : file(openFlacFile(path), drflac_close) {
         if (!file) throw std::runtime_error("Cannot open accompaniment FLAC");
         if (file->sampleRate != rate || file->channels != channels ||
                 file->totalPCMFrameCount != frames)
@@ -108,7 +163,7 @@ struct Engine {
 
     explicit Engine(const char* path) {
         unsigned char magic[12] = {};
-        FILE* probe = std::fopen(path, "rb");
+        FILE* probe = openFileReadBinary(path);
         if (!probe) throw std::runtime_error("Cannot open audio file");
         size_t got = std::fread(magic, 1, sizeof(magic), probe);
         std::fclose(probe);
@@ -116,7 +171,7 @@ struct Engine {
 
         if (std::memcmp(magic, "fLaC", 4) == 0) {
             kind = SourceKind::Flac;
-            flac = drflac_open_file(path, nullptr);
+            flac = openFlacFile(path);
             if (!flac) throw std::runtime_error("Cannot open FLAC");
             sampleRate = static_cast<int>(flac->sampleRate);
             sourceChannels = static_cast<int>(flac->channels);
@@ -162,7 +217,7 @@ struct Engine {
     }
 
     void openWav(const char* path) {
-        wav = std::fopen(path, "rb");
+        wav = openFileReadBinary(path);
         if (!wav) throw std::runtime_error("Cannot open WAV");
         unsigned char header[12];
         if (std::fread(header, 1, sizeof(header), wav) != sizeof(header) ||
@@ -191,9 +246,9 @@ struct Engine {
                 if (format == 0xfffe && size >= 26) {
                     format = readLe16(bytes.data() + 24);
                 }
-                if (size & 1U) std::fseek(wav, 1, SEEK_CUR);
+                if (size & 1U) seekFile64(wav, 1, SEEK_CUR);
             } else if (std::memcmp(chunk, "data", 4) == 0) {
-                long offset = std::ftell(wav);
+                int64_t offset = tellFile64(wav);
                 if (offset < 0) throw std::runtime_error("Cannot determine WAV data offset");
                 wavDataOffset = static_cast<uint64_t>(offset);
                 dataSize = size;
@@ -201,7 +256,7 @@ struct Engine {
             } else {
                 if (size > 128U * 1024U * 1024U)
                     throw std::runtime_error("WAV chunk is too large");
-                if (std::fseek(wav, static_cast<long>(size + (size & 1U)), SEEK_CUR) != 0)
+                if (!seekFile64(wav, static_cast<int64_t>(size) + (size & 1U), SEEK_CUR))
                     throw std::runtime_error("Truncated WAV chunk");
             }
         }
@@ -223,15 +278,15 @@ struct Engine {
                                  static_cast<uint32_t>(bitsPerSample / 8);
         if (blockAlign != expectedAlign)
             throw std::runtime_error("Unsupported WAV block alignment");
-        std::fseek(wav, 0, SEEK_END);
-        long end = std::ftell(wav);
+        seekFile64(wav, 0, SEEK_END);
+        int64_t end = tellFile64(wav);
         uint64_t fileBytesAfterData = (end > 0 && static_cast<uint64_t>(end) > wavDataOffset)
                 ? static_cast<uint64_t>(end) - wavDataOffset
                 : 0;
         uint64_t payloadBytes = (dataSize == 0xffffffffU)
                 ? fileBytesAfterData
                 : std::min<uint64_t>(dataSize, fileBytesAfterData);
-        std::fseek(wav, static_cast<long>(wavDataOffset), SEEK_SET);
+        seekFile64(wav, static_cast<int64_t>(wavDataOffset), SEEK_SET);
         wavCursor = 0;
         wavReadBuffer.resize(BLOCK * blockAlign);
         totalPCMFrames = payloadBytes / blockAlign;
@@ -242,9 +297,9 @@ struct Engine {
             return drflac_read_pcm_frames_f32(flac, requested, destination);
         }
         if (sourceCursor != wavCursor) {
-            if (std::fseek(wav,
-                           static_cast<long>(wavDataOffset + sourceCursor * blockAlign),
-                           SEEK_SET) != 0) return 0;
+            if (!seekFile64(wav,
+                            static_cast<int64_t>(wavDataOffset + sourceCursor * blockAlign),
+                            SEEK_SET)) return 0;
             wavCursor = sourceCursor;
         }
         size_t needed = static_cast<size_t>(requested) * blockAlign;
@@ -291,9 +346,9 @@ struct Engine {
     bool seek(uint64_t frame) {
         if (kind == SourceKind::Flac)
             return drflac_seek_to_pcm_frame(flac, frame);
-        if (std::fseek(wav,
-                       static_cast<long>(wavDataOffset + frame * blockAlign),
-                       SEEK_SET) != 0) return false;
+        if (!seekFile64(wav,
+                        static_cast<int64_t>(wavDataOffset + frame * blockAlign),
+                        SEEK_SET)) return false;
         wavCursor = frame;
         return true;
     }

@@ -384,7 +384,7 @@
 "err.audio.decode_empty" = "Decoded audio output is empty.";
 "err.audio.decode_original" = "Could not decode the original audio.";
 "err.audio.corrupt" = "Audio data is corrupted or still downloading.";
-"err.accomp.missing_model_mac" = "Accompaniment model or runtime is missing from the app bundle.";
+"err.accomp.missing_model_mac" = "Separation model not downloaded yet or ONNX Runtime component missing. Download a model in Settings first.";
 "err.accomp.failed" = "Accompaniment generation failed.\n%@";
 "err.accomp.invalid_flac" = "Accompaniment must be a valid FLAC matching the original track's sample rate, channels, and frame count.";
 "err.track.removed" = "Track has been removed.";
@@ -410,3 +410,53 @@
 "err.peer.import_audio_first" = "Please import the original track first.";
 "err.peer.lyrics_present" = "Lyrics are already saved locally.";
 "err.peer.accomp_present" = "Backing track is already saved locally.";
+
+"playback.end_mode.stop" = "Stop at end";
+"playback.end_mode.repeat_one" = "Repeat one";
+"playback.end_mode.sequence" = "Play next";
+"playback.status.no_other_track" = "No other track in the current list";
+"cd.playback_end_mode" = "End mode: %@";
+"cd.prev_track" = "Previous Track";
+"cd.next_track" = "Next Track";
+
+"menu.playback" = "Playback";
+"menu.play_pause" = "Play / Pause";
+"menu.replay" = "Replay Track or Loop";
+"menu.toggle_loop" = "Toggle AB Loop";
+"menu.cycle_end_mode" = "Cycle Playback End Mode";
+
+"track.badge.accomp_generating" = "Backing %ld%%";
+"track.badge.accomp_failed" = "Failed";
+"track.badge.lyrics" = "Lyrics";
+
+"model.ht.title" = "HT-Demucs (Default)";
+"model.ht.desc_mac" = "Fast and lightweight (~158 MB), kept across app updates in Application Support";
+"model.kim.title" = "Mel-Band RoFormer Kim";
+"model.kim.desc_mac" = "Higher separation quality, larger download and slower inference (macOS optional)";
+"model.action.download_short" = "Download";
+"model.action.cancel" = "Cancel";
+"model.status.ready_size" = "Ready · %@";
+"model.status.missing" = "Not downloaded";
+"model.status.downloading_pct" = "Downloading %ld%%";
+"model.download.bytes_progress" = "Downloading model: %@ / %@";
+"model.download.bytes_only" = "Downloading model: %@";
+"model.status.verifying" = "Verifying…";
+"model.desc.verifying" = "Verifying model SHA-256 integrity…";
+"model.err.untrusted_url" = "Untrusted model download URL";
+"model.err.too_large" = "Model download exceeded size limit";
+"model.err.checksum" = "Model SHA-256 verification failed. Incomplete file was removed.";
+"model.toast.download_selected_first" = "Download the selected separation model first before enabling or generating backing";
+"model.toast.ready" = "Separation model is ready";
+"model.toast.deleted" = "Local separation model deleted";
+"model.delete.title" = "Delete local separation model?";
+"model.delete.message" = "Removes this local model file and disables background auto-generation. Existing backing tracks remain intact.";
+
+"mix.banner.generating_title" = "Generating backing · %ld%%";
+"mix.banner.generating_desc" = "Half-mic and pure backing will unlock automatically when ready";
+"mix.banner.no_model_title" = "No backing (selected model not ready)";
+"mix.banner.no_model_desc" = "Only original vocal can play right now. Download the selected model in Settings or import a local backing file.";
+"mix.banner.no_accomp_title" = "No backing track yet";
+"mix.banner.no_accomp_desc" = "Only original vocal can play right now. Generate a backing track or import one locally.";
+"action.go_download_model" = "Download Model";
+"action.generate_accomp" = "Generate Backing";
+"action.import_accomp" = "Import Backing";

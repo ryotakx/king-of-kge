@@ -47,53 +47,65 @@ float VocalSeparation::Resampler::at(const std::vector<float>& samples, int chan
     return value;
 }
 
-VocalSeparation::VocalSeparation(int rate, int channelCount, uint64_t frames, Read read)
+VocalSeparation::VocalSeparation(int rate, int channelCount, uint64_t frames, Read read,
+                                 int segmentSampleCount)
     : sampleRate(rate), channels(channelCount), sourceFrames(frames), readSource(std::move(read)),
+      segmentSamples(segmentSampleCount),
       toModel(std::min(1.0, ModelRate / static_cast<double>(rate))),
-      fromModel(std::min(1.0, rate / static_cast<double>(ModelRate))) {}
+      fromModel(std::min(1.0, rate / static_cast<double>(ModelRate))) {
+    if (segmentSamples < 4096) {
+        throw std::invalid_argument("Unsupported separation segment length");
+    }
+}
 
-int VocalSeparation::maxDemucsOutputFrames() const {
-    constexpr int stride = DemucsSamples - DemucsSamples / 4;
+int VocalSeparation::maxOutputFrames() const {
+    const int stride = segmentSamples - segmentSamples / 4;
     return static_cast<int>((static_cast<int64_t>(stride) * sampleRate + ModelRate - 1) / ModelRate);
 }
 
-bool VocalSeparation::prepareDemucs(float* tensor) {
+int VocalSeparation::maxDemucsOutputFrames() const {
+    return maxOutputFrames();
+}
+
+bool VocalSeparation::prepareSegment(float* tensor) {
     if (outputFrame == sourceFrames) return false;
     const double ratio = sampleRate / static_cast<double>(ModelRate);
     readStart = std::max<int64_t>(0, std::floor(targetFrame * ratio) - Resampler::Radius);
     const uint64_t readEnd = std::min<uint64_t>(sourceFrames,
-            std::ceil((targetFrame + DemucsSamples) * ratio) + Resampler::Radius);
+            std::ceil((targetFrame + segmentSamples) * ratio) + Resampler::Radius);
     const uint64_t frames = readEnd - readStart;
     source.resize(frames * channels);
     if (!readSource(readStart, frames, source.data()))
-        throw std::runtime_error("Cannot decode original for Demucs");
-    for (int i = 0; i < DemucsSamples; ++i) {
+        throw std::runtime_error("Cannot decode original for separation");
+    for (int i = 0; i < segmentSamples; ++i) {
         const double position = (targetFrame + i) * ratio;
         for (int channel = 0; channel < 2; ++channel) {
             const int sourceChannel = std::min(channel, channels - 1);
             const double index = position - readStart;
-            if (position >= sourceFrames) tensor[channel * DemucsSamples + i] = 0;
-            else if (sampleRate == ModelRate) tensor[channel * DemucsSamples + i] =
+            if (position >= sourceFrames) tensor[channel * segmentSamples + i] = 0;
+            else if (sampleRate == ModelRate) tensor[channel * segmentSamples + i] =
                     source[static_cast<uint64_t>(index) * channels + sourceChannel];
-            else tensor[channel * DemucsSamples + i] = toModel.at(source, channels, sourceChannel, index);
+            else tensor[channel * segmentSamples + i] = toModel.at(source, channels, sourceChannel, index);
         }
     }
     return true;
 }
 
-int VocalSeparation::renderDemucs(const float* tensor, int16_t* pcm) {
-    constexpr int overlap = DemucsSamples / 4;
-    constexpr int stride = DemucsSamples - overlap;
+bool VocalSeparation::prepareDemucs(float* tensor) {
+    return prepareSegment(tensor);
+}
+
+int VocalSeparation::renderInstrumental(const float* stereoPlanar, int16_t* pcm) {
+    const int overlap = segmentSamples / 4;
+    const int stride = segmentSamples - overlap;
     constexpr int padding = Resampler::Radius;
-    demucsWaveform.resize(2 * (DemucsSamples + padding));
+    demucsWaveform.resize(2 * (segmentSamples + padding));
     std::copy(demucsHistory.begin(), demucsHistory.end(), demucsWaveform.begin());
     if (demucsTail.empty()) demucsTail.resize(2 * overlap);
-    for (int i = 0; i < DemucsSamples; ++i) {
+    for (int i = 0; i < segmentSamples; ++i) {
         for (int channel = 0; channel < 2; ++channel) {
-            float value = 0;
-            for (int stem = 0; stem < 3; ++stem)
-                value += tensor[(stem * 2 + channel) * DemucsSamples + i];
-            if (!std::isfinite(value)) throw std::runtime_error("Invalid Demucs output");
+            float value = stereoPlanar[channel * segmentSamples + i];
+            if (!std::isfinite(value)) throw std::runtime_error("Invalid separation output");
             if (targetFrame != 0 && i < overlap) {
                 const float blend = static_cast<float>(i) / overlap;
                 value = demucsTail[2 * i + channel] * (1 - blend) + value * blend;
@@ -135,4 +147,18 @@ int VocalSeparation::renderDemucs(const float* tensor, int16_t* pcm) {
     outputFrame = end;
     targetFrame += stride;
     return frames;
+}
+
+int VocalSeparation::renderDemucs(const float* tensor, int16_t* pcm) {
+    instrumentalScratch.resize(static_cast<size_t>(2) * segmentSamples);
+    for (int channel = 0; channel < 2; ++channel) {
+        for (int i = 0; i < segmentSamples; ++i) {
+            float value = 0;
+            for (int stem = 0; stem < 3; ++stem) {
+                value += tensor[(stem * 2 + channel) * segmentSamples + i];
+            }
+            instrumentalScratch[channel * segmentSamples + i] = value;
+        }
+    }
+    return renderInstrumental(instrumentalScratch.data(), pcm);
 }

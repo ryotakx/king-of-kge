@@ -130,9 +130,10 @@ actor TrackLibrary: LyricsLibraryStore {
         }
     }
 
-    func publishGenerated(_ source: URL, for id: String) throws {
+    func publishGenerated(_ source: URL, for id: String,
+                          sourceLabel: String = AccompanimentModelID.htDemucs.rawValue) throws {
         guard let song = songs[id], song.accompaniment == nil else { return }
-        try importAccompaniment(source, song: id, sourceLabel: "htdemucs")
+        try importAccompaniment(source, song: id, sourceLabel: sourceLabel)
     }
 
     func addFiles(_ urls: [URL]) throws -> ImportResult {
@@ -352,12 +353,12 @@ actor TrackLibrary: LyricsLibraryStore {
             throw LibraryError(LBG("err.accomp.invalid_flac"))
         }
         let detectedSource: String
-        if let sourceLabel {
-            detectedSource = sourceLabel
+        if let sourceLabel, !sourceLabel.isEmpty {
+            detectedSource = AccompanimentModelID.normalize(sourceLabel)
         } else if (try? isKimAccompaniment(temp)) == true {
-            detectedSource = "kim"
+            detectedSource = AccompanimentModelID.melBandRoformerKim.rawValue
         } else {
-            detectedSource = "htdemucs"
+            detectedSource = AccompanimentModelID.htDemucs.rawValue
         }
         let previous = song.accompaniment
         let name = id + "." + UUID().uuidString + ".instrumental.flac"

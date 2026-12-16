@@ -344,7 +344,7 @@
 "err.audio.decode_empty" = "Decoded audio output is empty.";
 "err.audio.decode_original" = "Could not decode the original audio.";
 "err.audio.corrupt" = "Audio data is corrupted or still downloading.";
-"err.accomp.missing_model" = "Accompaniment model is missing from the app bundle.";
+"err.accomp.missing_model" = "HT-Demucs separation model has not been downloaded yet. Download it in Settings first.";
 "err.accomp.failed" = "Accompaniment generation failed.\n%@";
 "err.accomp.invalid_flac" = "Accompaniment must be a valid FLAC matching the original track's sample rate, channels, and frame count.";
 "err.track.removed" = "Track has been removed.";
@@ -358,3 +358,48 @@
 "err.playback.open_accompaniment" = "Could not open backing track for this song.";
 "err.playback.configure" = "Could not configure playback range.";
 "err.playback.read_data" = "Failed to read audio samples.";
+
+"playback.end_mode.stop" = "Stop at end";
+"playback.end_mode.repeat_one" = "Repeat one";
+"playback.end_mode.sequence" = "Play next";
+"playback.status.no_other_track" = "No other track in the current list";
+"cd.playback_end_mode" = "End mode: %@";
+"cd.prev_track" = "Previous track";
+"cd.next_track" = "Next track";
+
+"library.importing" = "Importing tracks…";
+"library.import.partial_errors" = "Imported %ld, already in library %ld; %ld file(s) failed:";
+"track.badge.accomp_generating" = "Backing %ld%%";
+"track.badge.accomp_failed" = "Failed";
+"track.badge.lyrics" = "Lyrics";
+
+"model.ht.title" = "Separation Model (HT-Demucs)";
+"model.ht.desc" = "On-device AI vocal separation model for mobile; kept across updates";
+"model.status.ready_size" = "Ready · %@";
+"model.status.missing" = "Not downloaded";
+"model.status.downloading_pct" = "Downloading %ld%%";
+"model.download.bytes_progress" = "Downloading model: %@ / %@";
+"model.download.bytes_only" = "Downloading model: %@";
+"model.action.download_ht" = "Download HT-Demucs (~158 MB)";
+"model.action.cancel" = "Cancel";
+"model.action.delete" = "Delete Local Model";
+"model.status.verifying" = "Verifying…";
+"model.desc.verifying" = "Verifying model SHA-256 integrity…";
+"model.err.untrusted_url" = "Untrusted model download URL";
+"model.err.too_large" = "Model download exceeded size limit";
+"model.err.checksum" = "Model SHA-256 verification failed. Incomplete file was removed.";
+"model.toast.download_first" = "Download HT-Demucs model first before enabling or generating backing";
+"model.toast.ready" = "HT-Demucs model is ready";
+"model.toast.deleted" = "Local separation model deleted";
+"model.delete.title" = "Delete local separation model?";
+"model.delete.message" = "Removes the local HT-Demucs model and turns off background generation. Existing backing tracks remain intact.";
+
+"mix.banner.generating_title" = "Generating backing · %ld%%";
+"mix.banner.generating_desc" = "Half-mic and pure backing will unlock automatically when ready";
+"mix.banner.no_model_title" = "No backing (model not downloaded)";
+"mix.banner.no_model_desc" = "Only original vocal can play right now. Download the model in Settings or import a local backing file.";
+"mix.banner.no_accomp_title" = "No backing track yet";
+"mix.banner.no_accomp_desc" = "Only original vocal can play right now. Generate a backing track or import one locally.";
+"action.go_download_model" = "Download Model";
+"action.generate_accomp" = "Generate Backing";
+"action.import_accomp" = "Import Backing";

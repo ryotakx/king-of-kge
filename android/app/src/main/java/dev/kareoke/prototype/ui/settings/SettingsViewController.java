@@ -24,6 +24,7 @@ import dev.kareoke.prototype.ui.ThemePalette;
 import dev.kareoke.prototype.ui.UiUtil;
 import dev.kareoke.prototype.ui.widgets.SegmentedPillView;
 import dev.kareoke.prototype.ui.widgets.StorageBarView;
+import java.io.File;
 
 /**
  * FlClash-inspired grouped card Settings tab: appearance (6 themes),
@@ -37,6 +38,10 @@ public final class SettingsViewController {
         void onAutoAccompanimentChanged(boolean enabled);
         void onDevicePairing();
         void onCheckUpdates();
+        void onDownloadModelRequested();
+        void onCancelModelDownloadRequested();
+        void onDeleteModelRequested();
+        void onRequireModelBeforeAutoAccompaniment();
     }
 
     private final Context context;
@@ -58,11 +63,20 @@ public final class SettingsViewController {
     // Accompaniment card
     private final LinearLayout accompCard;
     private final TextView accompHeading;
+    private final LinearLayout modelBox;
+    private final TextView modelTitle;
+    private final TextView modelStatusBadge;
+    private final TextView modelDesc;
+    private final ProgressBar modelProgressBar;
+    private final TextView modelActionBtn;
     private final TextView autoGenLabel;
     private final MaterialSwitch autoGenSwitch;
     private final TextView accompTotal;
     private final TextView accompDetail;
     private final ProgressBar accompBar;
+    private boolean updatingAutoSwitch = false;
+    private boolean modelReady = false;
+    private boolean modelDownloading = false;
 
     // Device pairing card
     private final LinearLayout pairingCard;
@@ -205,10 +219,65 @@ public final class SettingsViewController {
         }
         container.addView(appearanceCard, cardLayoutParams());
 
-        // 2. Accompaniment generation card
+        // 2. Accompaniment & Model card (single HT-Demucs model on Android)
         accompCard = createCard();
         accompHeading = cardHeading(R.string.settings_accompaniment);
         accompCard.addView(accompHeading);
+
+        modelBox = new LinearLayout(context);
+        modelBox.setOrientation(LinearLayout.VERTICAL);
+        modelBox.setPadding(UiUtil.dp(context, 14), UiUtil.dp(context, 12),
+                UiUtil.dp(context, 14), UiUtil.dp(context, 12));
+
+        LinearLayout modelTitleRow = new LinearLayout(context);
+        modelTitleRow.setOrientation(LinearLayout.HORIZONTAL);
+        modelTitleRow.setGravity(Gravity.CENTER_VERTICAL);
+        modelTitle = new TextView(context);
+        modelTitle.setText(R.string.model_ht_title);
+        modelTitle.setTextSize(15f);
+        modelTitle.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        modelTitleRow.addView(modelTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        modelStatusBadge = new TextView(context);
+        modelStatusBadge.setTextSize(11.5f);
+        modelStatusBadge.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        modelStatusBadge.setPadding(UiUtil.dp(context, 8), UiUtil.dp(context, 3),
+                UiUtil.dp(context, 8), UiUtil.dp(context, 3));
+        modelTitleRow.addView(modelStatusBadge);
+        modelBox.addView(modelTitleRow);
+
+        modelDesc = new TextView(context);
+        modelDesc.setText(R.string.model_ht_desc);
+        modelDesc.setTextSize(12.5f);
+        LinearLayout.LayoutParams mdLp = new LinearLayout.LayoutParams(-1, -2);
+        mdLp.topMargin = UiUtil.dp(context, 4);
+        modelBox.addView(modelDesc, mdLp);
+
+        modelProgressBar = new ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal);
+        modelProgressBar.setMax(100);
+        modelProgressBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams mpLp = new LinearLayout.LayoutParams(-1, UiUtil.dp(context, 6));
+        mpLp.topMargin = UiUtil.dp(context, 8);
+        modelBox.addView(modelProgressBar, mpLp);
+
+        modelActionBtn = new TextView(context);
+        modelActionBtn.setTextSize(13.5f);
+        modelActionBtn.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        modelActionBtn.setGravity(Gravity.CENTER);
+        modelActionBtn.setOnClickListener(v -> {
+            UiUtil.hapticTick(v);
+            if (modelDownloading) listener.onCancelModelDownloadRequested();
+            else if (modelReady) listener.onDeleteModelRequested();
+            else listener.onDownloadModelRequested();
+        });
+        UiUtil.attachSpringPress(modelActionBtn);
+        LinearLayout.LayoutParams maLp = new LinearLayout.LayoutParams(-1, UiUtil.dp(context, 38));
+        maLp.topMargin = UiUtil.dp(context, 10);
+        modelBox.addView(modelActionBtn, maLp);
+
+        LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(-1, -2);
+        boxLp.bottomMargin = UiUtil.dp(context, 12);
+        accompCard.addView(modelBox, boxLp);
 
         LinearLayout switchRow = new LinearLayout(context);
         switchRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -224,6 +293,14 @@ public final class SettingsViewController {
         autoGenSwitch.setChecked(AccompanimentJobs.autoEnabled(context));
         autoGenSwitch.setContentDescription(context.getString(R.string.settings_auto_accompaniment));
         autoGenSwitch.setOnCheckedChangeListener((button, enabled) -> {
+            if (updatingAutoSwitch) return;
+            if (enabled && !hasPersistentModelFile()) {
+                updatingAutoSwitch = true;
+                autoGenSwitch.setChecked(false);
+                updatingAutoSwitch = false;
+                listener.onRequireModelBeforeAutoAccompaniment();
+                return;
+            }
             UiUtil.hapticTick(button);
             AccompanimentJobs.setAutoEnabled(context, enabled);
             listener.onAutoAccompanimentChanged(enabled);
@@ -424,6 +501,12 @@ public final class SettingsViewController {
 
         styleCard(accompCard);
         accompHeading.setTextColor(palette.ink);
+        modelBox.setBackground(UiUtil.rounded(context, palette.surfaceVariant, 16f));
+        modelTitle.setTextColor(palette.ink);
+        modelDesc.setTextColor(palette.inkSecondary);
+        modelProgressBar.setProgressTintList(ColorStateList.valueOf(palette.primary));
+        modelProgressBar.setProgressBackgroundTintList(ColorStateList.valueOf(palette.outlineSubtle));
+        styleModelBox();
         autoGenLabel.setTextColor(palette.ink);
         autoGenSwitch.setThumbTintList(new ColorStateList(
                 new int[][]{{android.R.attr.state_checked}, {}},
@@ -506,6 +589,91 @@ public final class SettingsViewController {
         accompTotal.setText(R.string.accompaniment_unavailable);
         accompDetail.setVisibility(View.GONE);
         accompBar.setVisibility(View.GONE);
+    }
+
+    public void showModelIdle(boolean ready, long bytes) {
+        this.modelReady = ready;
+        this.modelDownloading = false;
+        modelProgressBar.setVisibility(View.GONE);
+        modelDesc.setText(R.string.model_ht_desc);
+        if (ready) {
+            modelStatusBadge.setText(context.getString(R.string.model_status_ready_size,
+                    UiUtil.formatBytes(Math.max(1L, bytes))));
+            modelActionBtn.setText(R.string.model_action_delete);
+        } else {
+            modelStatusBadge.setText(R.string.model_status_missing);
+            modelActionBtn.setText(R.string.model_action_download_ht);
+        }
+        refreshAutoGenSwitchState();
+        styleModelBox();
+    }
+
+    public void showModelDownloading(int percent, long writtenBytes, long totalBytes) {
+        this.modelDownloading = true;
+        int clamped = Math.max(0, Math.min(100, percent));
+        modelStatusBadge.setText(context.getString(R.string.model_status_downloading_pct, clamped));
+        if (totalBytes > 0) {
+            modelDesc.setText(context.getString(R.string.model_download_bytes_progress,
+                    UiUtil.formatBytes(writtenBytes), UiUtil.formatBytes(totalBytes)));
+        } else {
+            modelDesc.setText(context.getString(R.string.model_download_bytes_only,
+                    UiUtil.formatBytes(writtenBytes)));
+        }
+        modelProgressBar.setVisibility(View.VISIBLE);
+        modelProgressBar.setIndeterminate(false);
+        modelProgressBar.setProgress(clamped, true);
+        modelActionBtn.setText(R.string.model_action_cancel);
+        styleModelBox();
+    }
+
+    public void showModelVerifying() {
+        this.modelDownloading = true;
+        modelStatusBadge.setText(R.string.model_status_verifying);
+        modelDesc.setText(R.string.model_desc_verifying);
+        modelProgressBar.setVisibility(View.VISIBLE);
+        modelProgressBar.setIndeterminate(true);
+        modelActionBtn.setText(R.string.model_action_cancel);
+        styleModelBox();
+    }
+
+    public void showModelError(boolean ready, long bytes, String message) {
+        showModelIdle(ready, bytes);
+        if (message != null && !message.isBlank()) {
+            modelDesc.setText(message);
+        }
+    }
+
+    public void refreshAutoGenSwitchState() {
+        boolean ready = hasPersistentModelFile();
+        this.modelReady = ready;
+        updatingAutoSwitch = true;
+        autoGenSwitch.setChecked(ready && AccompanimentJobs.autoEnabled(context));
+        updatingAutoSwitch = false;
+        autoGenSwitch.setAlpha(ready ? 1.0f : 0.6f);
+    }
+
+    public void scrollToAccompanimentCard() {
+        scroll.post(() -> scroll.smoothScrollTo(0, Math.max(0, accompCard.getTop() - UiUtil.dp(context, 12))));
+    }
+
+    private boolean hasPersistentModelFile() {
+        File model = new File(new File(context.getFilesDir(), "models"), "ht-demucs-unified-v1.onnx");
+        return model.isFile() && model.length() > 0;
+    }
+
+    private void styleModelBox() {
+        if (palette == null) return;
+        if (modelDownloading || modelReady) {
+            modelStatusBadge.setTextColor(palette.primary);
+            modelStatusBadge.setBackground(UiUtil.rounded(context, palette.surfaceAccentTint, 10f));
+        } else {
+            modelStatusBadge.setTextColor(palette.inkSecondary);
+            modelStatusBadge.setBackground(UiUtil.rounded(context, palette.surface, 10f));
+        }
+        boolean primaryBtn = !modelReady && !modelDownloading;
+        modelActionBtn.setTextColor(primaryBtn ? palette.onPrimary : palette.ink);
+        modelActionBtn.setBackground(UiUtil.rippleRounded(
+                context, primaryBtn ? palette.primary : palette.surface, palette.ripple, 14f));
     }
 
     public void showStorageSummary(LibraryRepository.StorageSummary summary) {

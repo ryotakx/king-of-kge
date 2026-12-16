@@ -134,9 +134,18 @@ private final class AudioSegment: @unchecked Sendable {
     private(set) var playing = false
     private(set) var waiting = false
     private(set) var completed = 0
+    var endMode: PlaybackEndMode = PlaybackEndMode.load() {
+        didSet {
+            if oldValue != endMode {
+                endMode.save()
+            }
+        }
+    }
     var statusNotice: String?
     var failure: String?
 
+    @ObservationIgnored var onSkipTrack: ((Int) -> Void)?
+    @ObservationIgnored var onTrackCompleted: (() -> Void)?
     @ObservationIgnored private var segment: AudioSegment?
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var clock: Timer?
@@ -144,6 +153,7 @@ private final class AudioSegment: @unchecked Sendable {
     @ObservationIgnored private var sessionConfigured = false
     @ObservationIgnored private var observersRegistered = false
     @ObservationIgnored private var pausedByInterruption = false
+    @ObservationIgnored private var canSkipTracks = false
     @ObservationIgnored private var configObserver: NSObjectProtocol?
 
     var active: Bool { playing || waiting }
@@ -158,6 +168,10 @@ private final class AudioSegment: @unchecked Sendable {
         pausedByInterruption = false
         self.track = track
         practice = track.song.practice
+        if track.accompaniment == nil {
+            practice.mix = 0
+            practice.vocalSolo = false
+        }
         completed = 0
         updateNowPlaying()
         if autoplay { replay() }
@@ -241,13 +255,22 @@ private final class AudioSegment: @unchecked Sendable {
     }
 
     func mix(_ value: Double) {
+        guard track?.accompaniment != nil else { return }
         practice.mix = value
         segment?.setMix(value)
     }
 
     func vocalSolo(_ enabled: Bool) {
+        guard track?.accompaniment != nil else { return }
         practice.vocalSolo = enabled
         segment?.setVocalSolo(enabled)
+    }
+
+    func setCanSkipTracks(_ enabled: Bool) {
+        canSkipTracks = enabled
+        let center = MPRemoteCommandCenter.shared()
+        center.previousTrackCommand.isEnabled = enabled
+        center.nextTrackCommand.isEnabled = enabled
     }
 
     func setRange(a: UInt64, b: UInt64) {
@@ -399,8 +422,16 @@ private final class AudioSegment: @unchecked Sendable {
             return
         }
         guard practice.enabled, let song = track?.song else {
-            statusNotice = L("practice.status.playback_complete")
-            updateNowPlaying()
+            switch endMode {
+            case .stop:
+                statusNotice = L("practice.status.playback_complete")
+                updateNowPlaying()
+            case .repeatOne:
+                play(from: 0)
+            case .sequence:
+                updateNowPlaying()
+                onTrackCompleted?()
+            }
             return
         }
         if includesA { completed += 1 }
@@ -513,6 +544,20 @@ private final class AudioSegment: @unchecked Sendable {
                 guard let self, let song = self.track?.song else { return }
                 let targetFrame = UInt64(max(0, posEvent.positionTime) * Double(max(1, song.rate)))
                 self.seek(targetFrame)
+            }
+            return .success
+        }
+        center.previousTrackCommand.isEnabled = canSkipTracks
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                self?.onSkipTrack?(-1)
+            }
+            return .success
+        }
+        center.nextTrackCommand.isEnabled = canSkipTracks
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                self?.onSkipTrack?(1)
             }
             return .success
         }
