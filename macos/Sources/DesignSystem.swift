@@ -116,6 +116,7 @@ struct TonalCapsuleButtonStyle: ButtonStyle {
     var height: CGFloat = 34
     var horizontalPadding: CGFloat = 14
     var fontSize: CGFloat = 13
+    var fullWidth: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
         BodyView(
@@ -124,7 +125,8 @@ struct TonalCapsuleButtonStyle: ButtonStyle {
             variant: variant,
             height: height,
             horizontalPadding: horizontalPadding,
-            fontSize: fontSize
+            fontSize: fontSize,
+            fullWidth: fullWidth
         )
     }
 
@@ -135,6 +137,7 @@ struct TonalCapsuleButtonStyle: ButtonStyle {
         let height: CGFloat
         let horizontalPadding: CGFloat
         let fontSize: CGFloat
+        let fullWidth: Bool
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @State private var hovered = false
@@ -161,7 +164,7 @@ struct TonalCapsuleButtonStyle: ButtonStyle {
             configuration.label
                 .font(.system(size: fontSize, weight: .semibold))
                 .padding(.horizontal, horizontalPadding)
-                .frame(minHeight: height)
+                .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: height)
                 .foregroundStyle(fg)
                 .background(
                     Capsule()
